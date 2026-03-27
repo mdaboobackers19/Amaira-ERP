@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "CompanyProfile" ADD COLUMN     "country" TEXT NOT NULL DEFAULT 'India',
+ADD COLUMN     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ADD COLUMN     "logoUrl" TEXT;

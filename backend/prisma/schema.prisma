@@ -1,0 +1,577 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         String @id @default(uuid())
+  employeeId String @unique
+  firstName  String
+  lastName   String
+  email      String @unique
+  password   String
+  role       Role
+
+  managerId    String?
+  manager      User?    @relation("UserHierarchy", fields: [managerId], references: [id])
+  subordinates User[]   @relation("UserHierarchy")
+  createdAt    DateTime @default(now())
+  
+  userBranches UserBranch[]   // 🔥 NEW
+}
+
+enum Role {
+  OWNER
+  CASHIER
+  INVENTORY
+  WORKER
+}
+
+model Brand {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  brandCode String   @unique // LUV, BHG, AMA
+  createdAt DateTime @default(now())
+
+  products Product[]
+}
+
+model Category {
+  id       String     @id @default(uuid())
+  name     String
+  parentId String?
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryHierarchy")
+
+  level     Int // 1 = Main, 2 = Sub, 3 = Product Type
+  createdAt DateTime @default(now())
+
+  products Product[]
+  offers   Offer[]
+
+  @@unique([name, parentId])
+}
+
+model Product {
+  id         String @id @default(uuid())
+  name       String
+  brandId    String
+  categoryId String // Must be Level 3 category only
+
+  brand    Brand    @relation(fields: [brandId], references: [id])
+  category Category @relation(fields: [categoryId], references: [id])
+
+  hsnCode    String?
+  gstPercent Float?
+
+  createdAt DateTime @default(now())
+
+  variants ProductVariant[]
+  offers   Offer[]
+}
+
+model ProductVariant {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  size  String
+  color String
+
+  costPrice    Float
+  sellingPrice Float
+
+  barcode  String @unique
+
+  createdAt DateTime @default(now())
+
+  stockMovements StockMovement[]
+  purchaseItems  PurchaseItem[]
+  saleItems      SaleItem[]
+  
+  branchStocks   BranchStock[]
+  transferItems  StockTransferItem[]
+  offers Offer[]
+}
+
+model StockMovement {
+  id String @id @default(uuid())
+
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  type     MovementType
+  quantity Int
+
+  status MovementStatus @default(PENDING)
+
+  createdBy  String
+  approvedBy String?
+  rejectedBy String?
+
+  approvalComment  String?
+  rejectionComment String?
+
+  approvalAt  DateTime?
+  rejectionAt DateTime?
+  
+  branchId 	  String
+  branch   	  Branch @relation(fields: [branchId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+enum MovementType {
+  PURCHASE
+  SALE
+  RETURN
+  ADJUST
+  TRANSFER
+}
+
+enum MovementStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Purchase {
+  id           String   @id @default(uuid())
+  invoiceNo    String
+  supplierName String
+  supplierGST  String? // 👈 B2B input credit
+  purchaseDate DateTime @default(now())
+
+  subTotal    Float
+  totalCGST   Float
+  totalSGST   Float
+  totalIGST   Float
+  totalAmount Float
+
+  items     PurchaseItem[]
+  createdAt DateTime       @default(now())
+  
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id])
+}
+
+model PurchaseItem {
+  id         String   @id @default(uuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  quantity  Int
+  costPrice Float
+
+  gstPercent Float
+  gstAmount  Float
+
+  totalAmount Float // taxable + gst
+}
+
+model Sale {
+  id        		String @id @default(uuid())
+  invoiceNo 		String @unique
+					
+  saleType  		SaleType //  OFFLINE / ONLINE
+
+  customerName 		String
+  mobileNumber 		String
+  addressLine1 		String?
+  addressLine2 		String?
+  area         		String?
+  city         		String?
+  pincode      		String?
+  state        		String?
+  country      		String  @default("India")
+  gstNumber    		String?
+
+  subTotal        	Float // before discounts
+  billDiscount    	Float @default(0) // seasonal discount
+  customCharges   	Float @default(0)
+  deliveryCharges 	Float @default(0)
+
+  totalAmount 		Float // final payable
+
+  saleDate 			DateTime @default(now())
+
+  items     		SaleItem[]
+  payments  		Payment[]
+  returns   		Return[]
+  createdAt 		DateTime   @default(now())
+  
+  platform        	OnlinePlatform?
+  platformOrderId 	String?
+  isPrinted       	Boolean @default(false)
+  paymentStatus  	PaymentStatus @default(COMPLETED)
+  
+  branchId 			String
+  branch   			Branch @relation(fields: [branchId], references: [id])
+}
+
+enum SaleType {
+  OFFLINE
+  ONLINE
+}
+enum OnlinePlatform {
+  AMAZON_IN
+  AMAZON_COM
+  FLIPKART
+  MEESHO
+  MYNTRA
+  INSTAGRAM
+}
+
+model SaleItem {
+  id     String @id @default(uuid())
+  saleId String
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  quantity Int
+  price    Float // original selling price
+
+  gstPercent Float
+  gstAmount  Float
+
+  itemDiscount Float @default(0)
+  finalAmount  Float // after item discount
+
+  returnedQty Int @default(0)
+
+  returnItems ReturnItem[]
+
+  offerId String?
+  offer   Offer?  @relation(fields: [offerId], references: [id])
+}
+
+model Payment {
+  id     String @id @default(uuid())
+  saleId String
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  method PaymentMethod
+  amount Float
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  BANK_TRANSFER
+  POD
+}
+
+enum PaymentStatus {
+  PAID
+  PENDING
+  PARTIAL
+  REFUNDED
+  COMPLETED
+  SETTLED
+}
+
+model InvoiceSequence {
+  id    String @id @default("INV")
+  year  String
+  value Int
+}
+
+model Return {
+  id     String @id @default(uuid())
+  saleId String
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  refundAmount Float
+  reason       String?
+  returnDate   DateTime @default(now())
+
+  items ReturnItem[]
+}
+
+model ReturnItem {
+  id       String @id @default(uuid())
+  returnId String
+  return   Return @relation(fields: [returnId], references: [id])
+
+  saleItemId String
+  saleItem   SaleItem @relation(fields: [saleItemId], references: [id])
+
+  quantity Int
+}
+
+model Offer {
+  id          String  @id @default(uuid())
+  name        String
+  description String?
+
+  type         OfferType
+  discountType DiscountType
+
+  value Float // % or flat
+
+  startDate DateTime
+  endDate   DateTime
+  isActive  Boolean  @default(true)
+
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id])
+
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
+  
+   variantId String?
+   variant   ProductVariant? @relation(fields: [variantId], references: [id])
+
+  saleItems SaleItem[]
+
+  createdAt DateTime @default(now())
+}
+
+enum OfferType {
+  BILL_LEVEL
+  PRODUCT_LEVEL
+  CATEGORY_LEVEL
+  VARIANT_LEVEL   
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FLAT
+}
+
+model CompanyProfile {
+  id        String   @id @default(uuid())
+  name      String
+  address   String
+  city      String
+  state     String
+  pincode   String
+  country   String   @default("India")
+  gstNumber String?
+  phone     String?
+  email     String?
+  logoUrl   String?
+  createdAt DateTime @default(now())
+}
+
+model GSTLedger {
+  id String @id @default(uuid())
+
+  month Int
+  year  Int
+
+  outputGST    Float
+  inputGST     Float
+  netGST       Float
+  carryForward Float
+
+  payableGST Float @default(0)
+
+  filingStatus FilingStatus @default(PENDING)
+  challanNo    String?
+  paymentDate  DateTime?
+  filedDate    DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@unique([month, year], name: "month_year")
+}
+
+enum FilingStatus {
+  PENDING
+  PAID
+  FILED
+}
+model Expense {
+  id          String   @id @default(uuid())
+
+  title       String
+  description String?
+
+  amount      Float
+  category    ExpenseCategory
+
+  expenseDate DateTime @default(now())
+
+  createdAt   DateTime @default(now())
+  
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id])
+}
+
+enum ExpenseCategory {
+  RENT
+  SALARY
+  ELECTRICITY
+  COURIER
+  MARKETING
+  EMBROIDERY
+  COMMISSION
+  OTHER
+}
+
+model Branch {
+  id        String   @id @default(uuid())
+  name      String
+  code      String   @unique
+  address   String?
+  city      String
+  state     String
+  pincode   String?
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+
+  userBranches UserBranch[]   // 🔥 NEW
+
+  sales     Sale[]
+  purchases Purchase[]
+  expenses  Expense[]
+  stockMovements StockMovement[]
+  branchStocks BranchStock[]
+
+  outgoingTransfers StockTransfer[] @relation("FromBranch")
+  incomingTransfers StockTransfer[] @relation("ToBranch")
+}
+
+model UserBranch {
+  id        String  @id @default(uuid())
+
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id])
+
+  isPrimary Boolean @default(false)  // Default login branch
+
+  createdAt DateTime @default(now())
+  
+  permission UserBranchPermission
+
+  @@unique([userId, branchId])
+  
+}
+
+enum UserBranchPermission {
+  FULL
+  VIEW_ONLY
+  STOCK_ONLY
+}
+
+model BranchStock {
+  id         String @id @default(uuid())
+
+  branchId   String
+  branch     Branch @relation(fields: [branchId], references: [id])
+
+  variantId  String
+  variant    ProductVariant @relation(fields: [variantId], references: [id])
+
+  stockQty   Int @default(0)
+
+  @@unique([branchId, variantId], name: "branchId_variantId")
+}
+model StockTransfer {
+  id            String   @id @default(uuid())
+
+  fromBranchId  String
+  fromBranch    Branch   @relation("FromBranch", fields: [fromBranchId], references: [id])
+
+  toBranchId    String
+  toBranch      Branch   @relation("ToBranch", fields: [toBranchId], references: [id])
+
+  status        TransferStatus @default(PENDING)
+
+  createdBy     String
+  approvedBy    String?
+
+  approvalAt    DateTime?
+
+  createdAt     DateTime @default(now())
+
+  items         StockTransferItem[]
+}
+
+model StockTransferItem {
+  id            String   @id @default(uuid())
+
+  transferId    String
+  transfer      StockTransfer @relation(fields: [transferId], references: [id])
+
+  variantId     String
+  variant       ProductVariant @relation(fields: [variantId], references: [id])
+
+  quantity      Int
+}
+
+enum TransferStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+
+model ProfileOption {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  label         String
+  description   String?
+  type          String   // BOOLEAN | NUMBER
+  defaultValue  String?
+  min           Int?
+  max           Int?
+  createdAt     DateTime @default(now())
+}
+
+enum Level {
+  USER
+  SITE
+}
+
+model ProfileOptionValue {
+  id           String   @id @default(uuid())
+  optionCode   String
+  level        Level
+  username     String?
+  value        String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([optionCode, level, username], name: "unique_option_scope")
+  @@index([optionCode])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  userEmail   String?
+  action      String
+  entity      String
+  entityId    String?
+  oldData     Json?
+  newData     Json?
+  branchId    String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  title     String
+  message   String
+  type      String   // INFO | WARNING | ERROR | SUCCESS
+  status    String   @default("PENDING") // PENDING | READ
+  branchId  String?
+  createdAt DateTime @default(now())
+}

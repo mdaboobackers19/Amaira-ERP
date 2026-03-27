@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Sale" ALTER COLUMN "paymentStatus" SET DEFAULT 'COMPLETED';
