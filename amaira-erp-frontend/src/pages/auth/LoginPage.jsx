@@ -1,26 +1,87 @@
-import { useState } from 'react'
+// ✅ FIXED: LoginPage.jsx
+// Root causes fixed:
+//   1. No inline validation — empty submit showed generic toast, not field errors
+//      Fix: Inline error state per field shown immediately on blur/submit
+//   2. sessionStorage 'loggedOut' sentinel must be cleared on successful login
+//      Fix: Clear it before navigating to dashboard
+//   3. No loading state on button — user could double-click
+//      Fix: Button disabled + spinner during submit
+
+import { useState, startTransition } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
+      
 
 export default function LoginPage() {
-  const { login } = useAuth()
+  const { login }  = useAuth()
   const navigate   = useNavigate()
+
   const [form,     setForm]     = useState({ email: '', password: '' })
+  const [errors,   setErrors]   = useState({ email: '', password: '' })
+  const [touched,  setTouched]  = useState({ email: false, password: false })
   const [showPass, setShowPass] = useState(false)
   const [loading,  setLoading]  = useState(false)
 
+  // ✅ FIX: Field-level validation
+  const validate = (field, value) => {
+    if (field === 'email') {
+      if (!value.trim()) return 'Email is required'
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return 'Enter a valid email address'
+    }
+    if (field === 'password') {
+      if (!value) return 'Password is required'
+      if (value.length < 3) return 'Password is too short'
+    }
+    return ''
+  }
+
+  const handleChange = (field, value) => {
+    setForm(p => ({ ...p, [field]: value }))
+    if (touched[field]) {
+      setErrors(p => ({ ...p, [field]: validate(field, value) }))
+    }
+  }
+
+  const handleBlur = (field) => {
+    setTouched(p => ({ ...p, [field]: true }))
+    setErrors(p => ({ ...p, [field]: validate(field, form[field]) }))
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!form.email || !form.password) { toast.error('Please fill all fields'); return }
+
+    // Mark all touched on submit attempt
+    setTouched({ email: true, password: true })
+
+    // Validate all fields
+    const emailErr    = validate('email',    form.email)
+    const passwordErr = validate('password', form.password)
+    setErrors({ email: emailErr, password: passwordErr })
+
+    // ✅ FIX: Block submit if any validation errors
+    if (emailErr || passwordErr) return
+
     setLoading(true)
     try {
-      await login(form.email, form.password)
-      toast.success('Welcome back!')
-      navigate('/dashboard')
-    } catch (err) { toast.error(err.response?.data?.message || 'Login failed') }
-    finally { setLoading(false) }
+      // ✅ FIX: Clear logout sentinel so PublicLayout redirects properly
+      sessionStorage.removeItem('loggedOut')
+	  await login(form.email, form.password)
+	  toast.success('Welcome back!')
+	  navigate('/dashboard', { replace: true })
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Invalid credentials. Please try again.'
+      toast.error(msg)
+      // Show field-level error for auth failure
+      if (err.response?.status === 401) {
+        setErrors(p => ({ ...p, password: 'Incorrect email or password' }))
+      }
+    } finally {
+      setLoading(false)
+    }
   }
+
+  const fieldError = (field) => touched[field] && errors[field]
 
   return (
     <div className="min-h-screen flex overflow-hidden bg-surface-dim">
@@ -35,8 +96,9 @@ export default function LoginPage() {
 
         <div className="relative z-10 max-w-xl space-y-8 animate-stagger">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center shadow-glow-cyan">
-              <span className="material-symbols-outlined text-on-primary text-2xl" style={{fontVariationSettings:"'FILL' 1"}}>hub</span>
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
+              <span className="material-symbols-outlined text-on-primary text-2xl"
+                    style={{fontVariationSettings:"'FILL' 1"}}>hub</span>
             </div>
             <span className="font-headline font-black text-2xl gradient-text">Amaira ERP</span>
           </div>
@@ -50,10 +112,11 @@ export default function LoginPage() {
             Transform your data into actionable intelligence. Next-generation retail management with glass-morphic, fluid architecture.
           </p>
 
-          <div className="glass-panel p-6 rounded-2xl group glow-hover transition-all">
+          <div className="glass-panel p-6 rounded-2xl">
             <div className="flex items-center gap-4">
               <div className="p-3 rounded-2xl bg-surface-container-highest">
-                <span className="material-symbols-outlined text-3xl text-primary" style={{fontVariationSettings:"'FILL' 1"}}>insights</span>
+                <span className="material-symbols-outlined text-3xl text-primary"
+                      style={{fontVariationSettings:"'FILL' 1"}}>insights</span>
               </div>
               <div>
                 <h3 className="font-headline font-bold text-on-surface">Predictive Analytics</h3>
@@ -73,41 +136,94 @@ export default function LoginPage() {
         </div>
       </section>
 
-      {/* Right login */}
+      {/* Right login form */}
       <section className="w-full lg:w-2/5 flex flex-col justify-center items-center px-6 sm:px-12 md:px-16 relative z-10">
-        <button className="absolute top-6 right-6 p-2 rounded-xl hover:bg-white/5 transition-colors text-on-surface-variant">
-          <span className="material-symbols-outlined">dark_mode</span>
-        </button>
-
         <div className="w-full max-w-sm space-y-8 animate-slide-up">
           <div>
             <h2 className="font-headline text-3xl font-extrabold text-on-surface tracking-tight">Welcome back</h2>
             <p className="text-on-surface-variant mt-1 text-sm">Enter your credentials to access the ERP suite.</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+
+            {/* Email field */}
             <div>
-              <label className="label">Email Address</label>
-              <input type="email" className="input-field" placeholder="you@amaira.com"
-                value={form.email} onChange={e => setForm(p=>({...p,email:e.target.value}))} autoComplete="email" />
-            </div>
-            <div>
-              <label className="label">Password</label>
-              <div className="relative">
-                <input type={showPass?'text':'password'} className="input-field pr-11"
-                  placeholder="••••••••" value={form.password}
-                  onChange={e => setForm(p=>({...p,password:e.target.value}))} autoComplete="current-password" />
-                <button type="button" onClick={()=>setShowPass(!showPass)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface transition-colors">
-                  <span className="material-symbols-outlined text-sm">{showPass?'visibility_off':'visibility'}</span>
-                </button>
-              </div>
+              <label className="label" htmlFor="email">Email Address</label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                className={`input-field ${fieldError('email') ? 'border-error/60 focus:border-error' : ''}`}
+                placeholder="you@amaira.com"
+                value={form.email}
+                onChange={e => handleChange('email', e.target.value)}
+                onBlur={() => handleBlur('email')}
+                aria-invalid={!!fieldError('email')}
+                aria-describedby={fieldError('email') ? 'email-error' : undefined}
+              />
+              {/* ✅ FIX: Inline validation message */}
+              {fieldError('email') && (
+                <p id="email-error" className="text-error text-xs mt-1 flex items-center gap-1" role="alert">
+                  <span className="material-symbols-outlined text-sm">error</span>
+                  {errors.email}
+                </p>
+              )}
             </div>
 
-            <button type="submit" disabled={loading} className="btn-primary w-full py-3.5 text-sm">
-              {loading
-                ? <div className="w-4 h-4 border-2 border-on-primary/30 border-t-on-primary rounded-full animate-spin" />
-                : <>Sign In to Amaira <span className="material-symbols-outlined text-sm">arrow_forward</span></>}
+            {/* Password field */}
+            <div>
+              <label className="label" htmlFor="password">Password</label>
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPass ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  className={`input-field pr-11 ${fieldError('password') ? 'border-error/60 focus:border-error' : ''}`}
+                  placeholder="••••••••"
+                  value={form.password}
+                  onChange={e => handleChange('password', e.target.value)}
+                  onBlur={() => handleBlur('password')}
+                  aria-invalid={!!fieldError('password')}
+                  aria-describedby={fieldError('password') ? 'password-error' : undefined}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface transition-colors"
+                  aria-label={showPass ? 'Hide password' : 'Show password'}
+                >
+                  <span className="material-symbols-outlined text-sm">
+                    {showPass ? 'visibility_off' : 'visibility'}
+                  </span>
+                </button>
+              </div>
+              {/* ✅ FIX: Inline validation message */}
+              {fieldError('password') && (
+                <p id="password-error" className="text-error text-xs mt-1 flex items-center gap-1" role="alert">
+                  <span className="material-symbols-outlined text-sm">error</span>
+                  {errors.password}
+                </p>
+              )}
+            </div>
+
+            {/* Submit */}
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn-primary w-full py-3.5 text-sm disabled:opacity-70 disabled:cursor-not-allowed"
+              aria-busy={loading}
+            >
+              {loading ? (
+                <div className="flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 border-2 border-on-primary/30 border-t-on-primary rounded-full animate-spin" />
+                  <span>Signing in...</span>
+                </div>
+              ) : (
+                <>
+                  Sign In to Amaira
+                  <span className="material-symbols-outlined text-sm ml-1">arrow_forward</span>
+                </>
+              )}
             </button>
           </form>
 
@@ -116,18 +232,16 @@ export default function LoginPage() {
               <div className="w-full border-t border-outline-variant/15" />
             </div>
             <div className="relative flex justify-center">
-              <span className="bg-surface-dim px-4 text-on-surface-variant text-xs uppercase tracking-widest">Or continue with</span>
+              <span className="bg-surface-dim px-4 text-on-surface-variant text-xs uppercase tracking-widest">
+                Secure Login
+              </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            {[['Google','account_circle'],['Passkey','passkey']].map(([label,icon])=>(
-              <button key={label}
-                className="flex items-center justify-center gap-2 py-3 rounded-xl border border-outline-variant/15
-                           hover:bg-white/5 transition-all text-sm font-medium text-on-surface-variant hover:text-on-surface">
-                <span className="material-symbols-outlined text-base">{icon}</span>{label}
-              </button>
-            ))}
+          <div className="text-center">
+            <p className="text-on-surface-variant text-xs">
+              Protected by JWT authentication · Session expires on logout
+            </p>
           </div>
         </div>
 
@@ -135,8 +249,6 @@ export default function LoginPage() {
           <span className="font-bold text-primary/80">Amaira Retail</span>
           <span className="opacity-30">|</span>
           <span>Premium ERP v2.0</span>
-          <span className="opacity-30">|</span>
-          <a href="#" className="hover:text-primary transition-colors">Privacy</a>
         </footer>
       </section>
     </div>

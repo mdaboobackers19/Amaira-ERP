@@ -1,0 +1,168 @@
+/* ══════════════════════════════════════════════════════════
+   LIGHT MODE — COMPLETE FIX
+   ADD THIS TO THE END OF index.css
+   Fixes: page-title, headings, tabs, role badges, table cells
+══════════════════════════════════════════════════════════ */
+
+html.light {
+  --color-surface:                #f7f9fc;
+  --color-surface-dim:            #eef2f7;
+  --color-surface-container-low:  #f1f4f7;
+  --color-surface-container:      #eaeef3;
+  --color-surface-container-high: #e3e9ee;
+  --color-on-surface:             #1a2332;
+  --color-on-surface-variant:     #596065;
+  --color-outline:                #757c81;
+  --color-outline-variant:        #acb3b8;
+  --color-primary:                #006a6a;
+  --color-on-primary:             #ffffff;
+  --color-secondary:              #006a6c;
+  --color-tertiary:               #8523dd;
+  --color-error:                  #ac3434;
+  --color-border:                 rgba(0, 0, 0, 0.08);
+  --card-bg:                      rgba(255,255,255,0.88);
+
+  background-color: #f7f9fc !important;
+  color: #1a2332 !important;
+}
+
+html.light body, html.light #root {
+  background-color: #f7f9fc !important;
+  color: #1a2332 !important;
+}
+
+/* ── Page title — FIX: was hardcoded color:#dee5ff (invisible on white) ── */
+html.light .page-title {
+  color: #1a2332 !important;
+  -webkit-text-fill-color: #1a2332 !important;
+}
+html.light .page-subtitle { color: #596065 !important; }
+html.light .section-label  { color: #a0aab4 !important; }
+html.light .label           { color: #596065 !important; }
+
+/* ── Sidebar ──────────────────────────────────────────────── */
+html.light .sidebar-base {
+  background:    rgba(248,250,252,0.97) !important;
+  border-right:  1px solid rgba(0,0,0,0.06) !important;
+  box-shadow:    none !important;
+}
+html.light .nav-item { color: #596065 !important; }
+html.light .nav-item:hover { background: rgba(0,106,106,0.06) !important; color: #1a2332 !important; }
+html.light .nav-item-active {
+  background: linear-gradient(135deg, rgba(0,106,106,0.14), rgba(133,35,221,0.06)) !important;
+  color: #006a6a !important;
+  border-right: 3px solid #006a6a !important;
+}
+html.light .nav-active {
+  background: linear-gradient(135deg, rgba(0,106,106,0.14), rgba(133,35,221,0.06)) !important;
+  color: #006a6a !important;
+}
+
+/* ── Topbar ─────────────────────────────────────────────── */
+html.light .topbar {
+  background:    rgba(255,255,255,0.92) !important;
+  border-bottom: 1px solid rgba(0,0,0,0.06) !important;
+  box-shadow:    0 2px 12px rgba(0,0,0,0.04) !important;
+  backdrop-filter: blur(20px) !important;
+}
+
+/* ── Gradient text — FIX: cyan is invisible on white ────── */
+html.light .gradient-text,
+html.light .gradient-text-cyan {
+  background:              linear-gradient(135deg, #006a6a, #007575, #8523dd) !important;
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  background-clip:         text !important;
+}
+
+/* ── Cards ──────────────────────────────────────────────── */
+html.light .glass-card {
+  background:  rgba(255,255,255,0.92) !important;
+  border:      1px solid rgba(0,0,0,0.07) !important;
+  box-shadow:  0 4px 20px rgba(0,0,0,0.04) !important;
+  backdrop-filter: blur(16px) !important;
+}
+html.light .stat-card {
+  background: rgba(255,255,255,0.92) !important;
+  border:     1px solid rgba(0,0,0,0.07) !important;
+}
+html.light .glass-panel {
+  background: rgba(241,244,247,0.9) !important;
+  border:     1px solid rgba(0,0,0,0.06) !important;
+}
+
+/* ── Inputs ─────────────────────────────────────────────── */
+html.light .input-field { background: #f1f5f9 !important; border: 1px solid #e2e8f0 !important; color: #1a2332 !important; }
+html.light .input-field:focus { background: #ffffff !important; border-color: #006a6a !important; box-shadow: 0 0 0 3px rgba(0,106,106,0.12) !important; }
+html.light .input-field::placeholder { color: #a0aab4 !important; }
+html.light .select-field { background: #f1f5f9 !important; border: 1px solid #e2e8f0 !important; color: #1a2332 !important; }
+html.light .select-field option { background: #ffffff !important; color: #1a2332 !important; }
+
+/* ── Buttons ────────────────────────────────────────────── */
+html.light .btn-primary {
+  background: linear-gradient(135deg, #006a6a, #007575, #8523dd) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 16px rgba(0,106,106,0.25) !important;
+}
+html.light .btn-secondary { background: #f1f5f9 !important; color: #1a2332 !important; border: 1px solid #e2e8f0 !important; }
+html.light .btn-secondary:hover { background: #e5eaf0 !important; }
+html.light .btn-ghost { color: #596065 !important; }
+html.light .btn-ghost:hover { background: rgba(0,0,0,0.05) !important; color: #1a2332 !important; }
+
+/* ── Text ───────────────────────────────────────────────── */
+html.light .text-on-surface { color: #1a2332 !important; }
+html.light .text-on-surface-variant { color: #596065 !important; }
+html.light .text-outline { color: #757c81 !important; }
+html.light .text-primary { color: #006a6a !important; }
+html.light .text-tertiary { color: #8523dd !important; }
+html.light .text-error { color: #ac3434 !important; }
+html.light .ink { color: #1a2332 !important; }
+html.light .ink-muted { color: #596065 !important; }
+html.light .ink-faint { color: #757c81 !important; }
+html.light .cell-primary, html.light .primary-text { color: #1a2332 !important; font-weight: 500; }
+
+/* ── Badges — FIX: all had dark rgba invisible on white ─── */
+html.light .badge-cyan   { background: rgba(0,106,106,0.1) !important; color: #005858 !important; border-color: rgba(0,106,106,0.2) !important; }
+html.light .badge-green  { background: rgba(5,150,105,0.1) !important; color: #065f46 !important; border-color: rgba(5,150,105,0.2) !important; }
+html.light .badge-blue   { background: rgba(37,99,235,0.1) !important; color: #1e3a8a !important; border-color: rgba(37,99,235,0.2) !important; }
+html.light .badge-yellow { background: rgba(180,83,9,0.1) !important; color: #92400e !important; border-color: rgba(180,83,9,0.2) !important; }
+html.light .badge-red    { background: rgba(172,52,52,0.1) !important; color: #7f1d1d !important; border-color: rgba(172,52,52,0.2) !important; }
+html.light .badge-purple { background: rgba(133,35,221,0.1) !important; color: #6a00b5 !important; border-color: rgba(133,35,221,0.2) !important; }
+html.light .badge-gold   { background: rgba(180,83,9,0.1) !important; color: #92400e !important; border-color: rgba(180,83,9,0.2) !important; }
+
+/* ── Tables — FIX: cell color was hardcoded #a3aac4 ────── */
+html.light .erp-table tbody td { color: #1a2332 !important; }
+html.light .erp-table thead tr { border-bottom: 1px solid rgba(0,0,0,0.1) !important; }
+html.light .erp-table thead th { color: #596065 !important; }
+html.light .erp-table tbody tr:hover { background: rgba(0,106,106,0.03) !important; }
+html.light table tbody td { color: #1a2332 !important; }
+html.light table thead th { color: #596065 !important; background: #f1f4f7 !important; }
+html.light table tbody tr:hover { background: rgba(0,106,106,0.03) !important; }
+
+/* ── Tab buttons — FIX: active tab text visible ─────────── */
+html.light button[class*="bg-primary/15"] { color: #006a6a !important; }
+
+/* ── Surfaces ───────────────────────────────────────────── */
+html.light .bg-surface-dim { background-color: #eef2f7 !important; }
+html.light .bg-surface-container-low { background-color: #f1f4f7 !important; }
+html.light .bg-surface-container { background-color: #eaeef3 !important; }
+html.light .bg-surface-container-high { background-color: #e3e9ee !important; }
+html.light .surface-1 { background: #f7f9fc !important; }
+html.light .surface-2 { background: #f1f4f7 !important; }
+
+/* ── Borders ────────────────────────────────────────────── */
+html.light .border-outline-variant\/15 { border-color: rgba(0,0,0,0.07) !important; }
+html.light .border-outline-variant\/10 { border-color: rgba(0,0,0,0.05) !important; }
+
+/* ── Scrollbar ──────────────────────────────────────────── */
+html.light ::-webkit-scrollbar-track { background: #f1f4f7; }
+html.light ::-webkit-scrollbar-thumb { background: #c5cad6; border-radius: 99px; }
+html.light ::-webkit-scrollbar-thumb:hover { background: #006a6a; }
+html.light .bg-orbs { opacity: 0.02 !important; }
+
+/* ── Column Customizer drawer animation ─────────────────── */
+@keyframes slideInRight {
+  from { transform: translateX(100%); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+.animate-slide-in-right { animation: slideInRight 0.25s cubic-bezier(0.4,0,0.2,1) both; }

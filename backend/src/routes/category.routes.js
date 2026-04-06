@@ -1,25 +1,17 @@
 import express from "express";
 import { authenticate, authorize } from "../middleware/auth.middleware.js";
 import {
-  createCategory,
-  getCategories,
-  getProductTypes,
+  createCategory, getCategories, getProductTypes,
+  updateCategory, deleteCategory, bulkDeleteCategories,
 } from "../controllers/category.controller.js";
 
 const router = express.Router();
 
-// Create Category (Owner only)
-router.post(
-  "/create",
-  authenticate,
-  authorize("OWNER"),
-  createCategory
-);
-
-// Get all categories
-router.get("/", authenticate, getCategories);
-
-// Get only Level 3 categories (Product Types)
-router.get("/product-types", authenticate, getProductTypes);
+router.get(    "/",              authenticate, getCategories);
+router.get(    "/product-types", authenticate, getProductTypes);
+router.post(   "/create",        authenticate, authorize("OWNER"), createCategory);
+router.patch(  "/:id",           authenticate, authorize("OWNER"), updateCategory);
+router.delete( "/bulk",          authenticate, authorize("OWNER"), bulkDeleteCategories);
+router.delete( "/:id",           authenticate, authorize("OWNER"), deleteCategory);
 
 export default router;

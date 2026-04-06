@@ -1,7 +1,5 @@
+import prisma from "../lib/prisma.js";
 import jwt from "jsonwebtoken";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient(); //
 
 
 // Verify token
@@ -45,8 +43,8 @@ export const authenticate = async (req, res, next) => {
 
 export const authorize = (...allowedRoles) => {
   return (req, res, next) => {
-    console.log("User role:", req.user.role);
-    console.log("Users can only be created with the Allowed roles:", allowedRoles);
+   // console.log("User role:", req.user.role);
+    //console.log("Users can only be created with the Allowed roles:", allowedRoles);
 
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({

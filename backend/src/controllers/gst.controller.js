@@ -1,152 +1,131 @@
-import { PrismaClient } from "@prisma/client";
-import { sendEmail } from "../utils/email.js"; // your email util
+import prisma from "../lib/prisma.js";
+// ✅ FIXED: gst.controller.js
+// Uses shared gst.service.js — same engine as sale/return
+// Non-blocking email, full transaction list, GSTR-1 export
 
-const prisma = new PrismaClient();
+import { sendEmail } from "../utils/email.js";
+import { calcMonthlyGSTLedger, generateGSTR1 } from "../services/gst.service.js";
 
-/* ======================================
-   GET FINANCIAL YEAR RANGE (APR-MAR)
-====================================== */
 const getFinancialYearRange = () => {
-  const now = new Date();
-  const year = now.getMonth() >= 3
-    ? now.getFullYear()
-    : now.getFullYear() - 1;
-
-  const start = new Date(year, 3, 1); // April 1
-  const end = new Date(year + 1, 2, 31, 23, 59, 59);
-
-  return { start, end };
+  const now  = new Date();
+  const year = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return { start: new Date(year, 3, 1), end: new Date(year + 1, 2, 31, 23, 59, 59) };
 };
 
-/* ======================================
-   GST RETURN SUMMARY
-====================================== */
+/* ─── MONTHLY GST REPORT ─── */
 export const generateGSTReport = async (req, res) => {
   try {
-
     const { month, year } = req.query;
 
-    let startDate, endDate;
+    const m = month ? parseInt(month) : new Date().getMonth() + 1;
+    const y = year  ? parseInt(year)  : new Date().getFullYear();
 
-    if (month && year) {
-      startDate = new Date(year, month - 1, 1);
-      endDate = new Date(year, month, 0, 23, 59, 59);
-    } else {
-      const fy = getFinancialYearRange();
-      startDate = fy.start;
-      endDate = fy.end;
-    }
+    // ✅ Use shared GST engine — same calculation as sale/return
+    const ledger = await calcMonthlyGSTLedger(m, y);
+
+    // Transaction details for the UI table
+    const startDate = new Date(y, m - 1, 1);
+    const endDate   = new Date(y, m,     0, 23, 59, 59);
 
     const sales = await prisma.sale.findMany({
       where: {
-        saleDate: {
-          gte: startDate,
-          lte: endDate,
-        },
+        OR: [
+          { saleDate:  { gte: startDate, lte: endDate } },
+          { createdAt: { gte: startDate, lte: endDate } },
+        ],
       },
-      include: {
-        items: true,
-      },
+      include: { items: true },
+      orderBy: { createdAt: "desc" },
     });
 
-    let totalRevenue = 0;
-    let totalCGST = 0;
-    let totalSGST = 0;
-    let totalIGST = 0;
-
-    let b2bRevenue = 0;
-    let b2cRevenue = 0;
-
-    sales.forEach((sale) => {
-
-      totalRevenue += sale.totalAmount;
-
-      const isB2B = !!sale.gstNumber;
-
-      sale.items.forEach((item) => {
-
-        const gst = item.gstAmount;
-
-        const intraState = sale.state === "Tamil Nadu"; // improve later dynamic
-
-        if (intraState) {
-          totalCGST += gst / 2;
-          totalSGST += gst / 2;
-        } else {
-          totalIGST += gst;
-        }
-
-        if (isB2B)
-          b2bRevenue += item.finalAmount;
-        else
-          b2cRevenue += item.finalAmount;
-      });
+    const transactions = sales.map(sale => {
+      const taxable    = sale.items.reduce((s, i) => s + (i.finalAmount - i.gstAmount), 0);
+      const gst        = sale.items.reduce((s, i) => s + i.gstAmount, 0);
+      const intraState = (sale.state || "Tamil Nadu").toLowerCase() === "tamil nadu";
+      return {
+        invoiceNo:    sale.invoiceNo,
+        customerName: sale.customerName,
+        gstNumber:    sale.gstNumber || null,
+        saleDate:     sale.saleDate,
+        saleType:     sale.gstNumber ? "B2B" : "B2C",
+        taxableAmount:Math.round((taxable + Number.EPSILON) * 100) / 100,
+        cgst:         intraState ? Math.round((gst / 2 + Number.EPSILON) * 100) / 100 : 0,
+        sgst:         intraState ? Math.round((gst / 2 + Number.EPSILON) * 100) / 100 : 0,
+        igst:         intraState ? 0 : Math.round((gst + Number.EPSILON) * 100) / 100,
+        totalAmount:  sale.totalAmount,
+      };
     });
 
-    /* ======================================
-       ANNUAL TURNOVER CHECK
-    ======================================= */
-
-    const fy = getFinancialYearRange();
-
-    const annual = await prisma.sale.aggregate({
-      _sum: { totalAmount: true },
+    // Annual turnover
+    const fy       = getFinancialYearRange();
+    const annual   = await prisma.sale.aggregate({
+      _sum:  { totalAmount: true },
       where: {
-        saleDate: {
-          gte: fy.start,
-          lte: fy.end,
-        },
+        OR: [
+          { saleDate:  { gte: fy.start, lte: fy.end } },
+          { createdAt: { gte: fy.start, lte: fy.end } },
+        ],
       },
     });
-
     const annualTurnover = annual._sum.totalAmount || 0;
+    const filingType     = annualTurnover > 50000000
+      ? "Monthly Filing (GSTR-1 + GSTR-3B)"
+      : "Quarterly Filing Eligible (QRMP)";
 
-    const filingType =
-      annualTurnover > 50000000
-        ? "Monthly Filing Required"
-        : "Quarterly Filing Eligible (QRMP)";
-
-    /* ======================================
-       AUTO EMAIL OWNER
-    ======================================= */
-
-    const owner = await prisma.user.findFirst({
-      where: { role: "OWNER" },
-    });
-
-    if (owner?.email) {
-      await sendEmail(
-        owner.email,
-        "GST Filing Summary - Amaira ERP",
-        `
-        <h2>GST Filing Summary</h2>
-        <p>Period: ${startDate.toDateString()} - ${endDate.toDateString()}</p>
-        <p>Total Revenue: ₹${totalRevenue.toFixed(2)}</p>
-        <p>Annual Turnover: ₹${annualTurnover.toFixed(2)}</p>
-        <p>Filing Type: <strong>${filingType}</strong></p>
-        `
-      );
+    // Non-blocking email
+    try {
+      const owner = await prisma.user.findFirst({ where: { role: "OWNER" } });
+      if (owner?.email) {
+        await sendEmail(
+          owner.email,
+          `GST Summary — ${new Date(y, m - 1).toLocaleString("en-IN", { month: "long", year: "numeric" })}`,
+          `<h2>GST Summary</h2>
+           <p>Output GST: ₹${ledger.netOutputGST}</p>
+           <p>Input GST: ₹${ledger.inputGST}</p>
+           <p>GST Payable: ₹${ledger.payableGST}</p>
+           <p>Carry Forward: ₹${ledger.carryForward}</p>
+           <p>Filing Type: ${filingType}</p>`
+        );
+      }
+    } catch (emailErr) {
+      console.warn("GST email skipped:", emailErr.message);
     }
 
-    res.json({
-      period: {
-        from: startDate,
-        to: endDate,
-      },
-      totalRevenue,
-      b2bRevenue,
-      b2cRevenue,
-      taxSummary: {
-        CGST: totalCGST,
-        SGST: totalSGST,
-        IGST: totalIGST,
-      },
+    return res.json({
+      ...ledger,
+      transactions,
+      totalCGST:   ledger.outputCGST,
+      totalSGST:   ledger.outputSGST,
+      totalIGST:   ledger.outputIGST,
       annualTurnover,
       filingType,
+      eligibleForFiling: true,
+      message:     filingType,
     });
-
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "GST report generation failed" });
+    console.error("generateGSTReport error:", error);
+    return res.status(500).json({ message: "GST report generation failed" });
+  }
+};
+
+/* ─── GSTR-1 EXPORT ─── */
+export const exportGSTR1 = async (req, res) => {
+  try {
+    const { month, year } = req.query;
+    const m = month ? parseInt(month) : new Date().getMonth() + 1;
+    const y = year  ? parseInt(year)  : new Date().getFullYear();
+
+    const company = await prisma.companyProfile.findFirst();
+    if (!company?.gstNumber) {
+      return res.status(400).json({ message: "Company GSTIN not configured in Company Profile" });
+    }
+
+    const gstr1 = await generateGSTR1(m, y, company.gstNumber);
+
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename=GSTR1_${String(m).padStart(2,"0")}_${y}.json`);
+    return res.json(gstr1);
+  } catch (error) {
+    return res.status(500).json({ message: "GSTR-1 generation failed" });
   }
 };

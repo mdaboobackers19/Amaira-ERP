@@ -2,11 +2,8 @@ export const autoLogoutMiddleware = (req, res, next) => {
 
   if (!req.user) return next();
 
-  const enabled =
-    req.profileOptions?.AUTO_LOGOUT_ENABLED === "YES";
-
-  const timeout =
-    Number(req.profileOptions?.AUTO_LOGOUT_TIMEOUT || 30);
+  const minutes = Number(req.profileOptions?.AUTO_LOGOUT_MINUTES ?? 0);
+  if (!minutes || minutes === 0) return next(); 
 
   if (!enabled) return next();
 

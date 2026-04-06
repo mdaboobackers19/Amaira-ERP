@@ -1,0 +1,249 @@
+/* ══════════════════════════════════════════════════════════════
+   STITCH "LUMINOUS ATELIER" THEME
+   Matches: stitch_sales_billing_pos reference design
+   
+   Design tokens from DESIGN.md:
+   - Primary: #006a6a (Teal)
+   - Secondary: #006a6c
+   - Tertiary: #8523dd (Violet accent)
+   - Background: #f7f9fc
+   - Surface: #ffffff @ 70% with blur(24px)
+   - No hard borders — tonal shifts only
+   - Font: Inter exclusively
+   - Signature gradient: teal → cyan → violet
+══════════════════════════════════════════════════════════════ */
+
+/* === IMPORT IN index.css: @import './stitch-theme.css'; === */
+
+/* ── CSS Custom Properties (Stitch Tokens) ───────────────── */
+:root {
+  /* Primary palette */
+  --st-primary:            #006a6a;
+  --st-primary-dim:        #005d5d;
+  --st-primary-fixed:      #8dedec;
+  --st-on-primary:         #e0fffe;
+  --st-primary-container:  #8dedec;
+  --st-on-primary-container: #005858;
+
+  /* Secondary */
+  --st-secondary:          #006a6c;
+  --st-secondary-fixed:    #5dfbfe;
+  --st-on-secondary:       #e0ffff;
+
+  /* Tertiary */
+  --st-tertiary:           #8523dd;
+  --st-tertiary-dim:       #7803d0;
+  --st-tertiary-fixed:     #d2a6ff;
+  --st-on-tertiary:        #fff6ff;
+
+  /* Surfaces */
+  --st-background:         #f7f9fc;
+  --st-surface:            #f7f9fc;
+  --st-surface-dim:        #d3dbe1;
+  --st-surface-bright:     #f7f9fc;
+  --st-surface-container-lowest: #ffffff;
+  --st-surface-container-low:    #f1f4f7;
+  --st-surface-container:        #eaeef3;
+  --st-surface-container-high:   #e3e9ee;
+  --st-surface-container-highest:#dde3e9;
+
+  /* Text */
+  --st-on-background:      #2d3338;
+  --st-on-surface:         #2d3338;
+  --st-on-surface-variant: #596065;
+  --st-outline:            #757c81;
+  --st-outline-variant:    #acb3b8;
+
+  /* Error */
+  --st-error:              #ac3434;
+  --st-error-container:    #f56965;
+
+  /* Signature gradient */
+  --st-gradient:           linear-gradient(135deg, #006a6a, #006a6c, #8523dd);
+  --st-gradient-glow:      0 8px 32px rgba(0, 106, 106, 0.2);
+}
+
+/* ── Global overrides for light/Stitch mode ──────────────── */
+html.light body,
+html.light #root {
+  background-color: var(--st-background) !important;
+  color:            var(--st-on-surface) !important;
+  font-family:      'Inter', sans-serif !important;
+}
+
+/* ── Sidebar ── */
+html.light .sidebar-base {
+  background:   var(--st-surface-container-low) !important;
+  border-right: none !important;                          /* No-Line Rule */
+  box-shadow:   none !important;
+}
+
+html.light .nav-item {
+  color:         var(--st-on-surface-variant) !important;
+  border-radius: 0.75rem !important;
+}
+
+html.light .nav-item:hover {
+  background:  var(--st-surface-container) !important;
+  color:       var(--st-on-surface) !important;
+}
+
+html.light .nav-item-active {
+  background:  linear-gradient(135deg, rgba(0,106,106,0.12), rgba(133,35,221,0.06)) !important;
+  color:       var(--st-primary) !important;
+  border-right: none !important;                          /* No-Line Rule */
+  border:      1px solid rgba(0,106,106,0.15) !important;
+}
+
+/* ── Topbar ── */
+html.light .topbar {
+  background:    rgba(255,255,255,0.7) !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  border-bottom: none !important;
+  box-shadow:    0 12px 40px rgba(45,51,56,0.05) !important;
+}
+
+/* ── Glass Cards ── */
+html.light .glass-card,
+html.light .stat-card {
+  background:    rgba(255,255,255,0.7) !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  border:        1px solid rgba(172,179,184,0.15) !important; /* Ghost Border */
+  border-radius: 1rem !important;
+  box-shadow:    0 12px 40px rgba(45,51,56,0.04) !important;
+}
+
+html.light .glass-panel {
+  background:    rgba(255,255,255,0.5) !important;
+  backdrop-filter: blur(16px) !important;
+  border:        1px solid rgba(172,179,184,0.12) !important;
+}
+
+/* ── Buttons ── */
+html.light .btn-primary {
+  background:    var(--st-gradient) !important;
+  color:         var(--st-on-primary) !important;
+  box-shadow:    var(--st-gradient-glow) !important;
+  border:        none !important;
+}
+
+html.light .btn-primary:hover {
+  box-shadow: 0 12px 40px rgba(0,106,106,0.35) !important;
+  transform:  translateY(-1px) !important;
+}
+
+html.light .btn-secondary {
+  background:    rgba(255,255,255,0.8) !important;
+  color:         var(--st-on-surface) !important;
+  border:        1px solid rgba(172,179,184,0.15) !important;
+}
+
+html.light .btn-ghost {
+  color: var(--st-on-surface-variant) !important;
+}
+
+html.light .btn-ghost:hover {
+  background: var(--st-surface-container) !important;
+  color:      var(--st-on-surface) !important;
+}
+
+/* ── Inputs ── */
+html.light .input-field {
+  background:    var(--st-surface-container-low) !important;
+  border:        1px solid rgba(172,179,184,0.15) !important;
+  color:         var(--st-on-surface) !important;
+  border-radius: 0.75rem !important;
+}
+
+html.light .input-field:focus {
+  border-color:  var(--st-primary) !important;
+  box-shadow:    0 0 15px rgba(93,251,254,0.4) !important; /* Active glow */
+  outline:       none !important;
+}
+
+html.light .select-field {
+  background:    var(--st-surface-container-low) !important;
+  border:        1px solid rgba(172,179,184,0.15) !important;
+  color:         var(--st-on-surface) !important;
+  border-radius: 0.75rem !important;
+}
+
+/* ── Tables ── */
+html.light table thead tr {
+  background-color: var(--st-surface-container) !important;
+}
+
+html.light table tbody tr:hover {
+  background-color: var(--st-surface-container-low) !important;
+}
+
+/* Table rows — no divider lines (Data Lists rule) */
+html.light table tbody tr {
+  border-bottom: none !important;
+}
+
+/* ── Typography ── */
+html.light .page-title {
+  color:          var(--st-on-surface) !important;
+  letter-spacing: -0.02em !important;
+  font-weight:    700 !important;
+}
+
+html.light .page-subtitle {
+  color: var(--st-on-surface-variant) !important;
+}
+
+html.light .gradient-text,
+html.light .gradient-text-cyan {
+  background:             var(--st-gradient) !important;
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  background-clip:         text !important;
+}
+
+/* ── Surface tones ── */
+html.light .bg-surface-dim             { background-color: var(--st-background) !important; }
+html.light .bg-surface-container-low   { background-color: var(--st-surface-container-low) !important; }
+html.light .bg-surface-container       { background-color: var(--st-surface-container) !important; }
+html.light .bg-surface-container-high  { background-color: var(--st-surface-container-high) !important; }
+
+/* ── Text colors ── */
+html.light .text-on-surface         { color: var(--st-on-surface) !important; }
+html.light .text-on-surface-variant { color: var(--st-on-surface-variant) !important; }
+html.light .text-outline            { color: var(--st-outline) !important; }
+html.light .text-primary            { color: var(--st-primary) !important; }
+html.light .text-tertiary           { color: var(--st-tertiary) !important; }
+html.light .text-error              { color: var(--st-error) !important; }
+
+/* ── Badges ── */
+html.light .badge-cyan {
+  background: rgba(0,106,106,0.08) !important;
+  color:      var(--st-primary) !important;
+  border:     1px solid rgba(0,106,106,0.15) !important;
+}
+
+html.light .badge-blue {
+  background: rgba(0,106,108,0.08) !important;
+  color:      var(--st-secondary) !important;
+}
+
+html.light .badge-orange {
+  background: rgba(133,35,221,0.08) !important;
+  color:      var(--st-tertiary) !important;
+}
+
+/* ── Notifications dot ── */
+html.light .animate-pulse-soft {
+  background: var(--st-secondary-fixed, #5dfbfe) !important;
+  box-shadow: 0 0 10px rgba(93,251,254,0.5) !important;
+}
+
+/* ── Scrollbar ── */
+html.light ::-webkit-scrollbar-track { background: var(--st-surface-container-low); }
+html.light ::-webkit-scrollbar-thumb { background: var(--st-outline-variant); border-radius: 99px; }
+html.light ::-webkit-scrollbar-thumb:hover { background: var(--st-primary); }
+
+/* ── Background mesh ── */
+html.light .bg-orbs { opacity: 0.04 !important; }

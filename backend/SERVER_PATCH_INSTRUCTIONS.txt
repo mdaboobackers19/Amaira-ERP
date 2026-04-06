@@ -1,0 +1,32 @@
+// ══════════════════════════════════════════════════════════════
+// PATCH INSTRUCTIONS FOR server.js
+// Add these TWO lines to register the new GST Rules engine routes
+// ══════════════════════════════════════════════════════════════
+
+// 1. Add this IMPORT near the other gst imports (around line 28):
+//    import gstRulesRoutes from "./routes/gstRules.routes.js";
+
+// 2. Add this ROUTE REGISTRATION near the other /api/gst lines (around line 83):
+//    app.use("/api/gst", gstRulesRoutes);
+
+// ── FULL CORRECTED GST SECTION (replace lines 79–87 in server.js): ──────────
+
+/*
+app.use("/api/gst", gstRoutes);
+app.use("/api/gst", gstExportRoutes);
+app.use("/api/gst", itcRoutes);
+app.use("/api/gst", gstCarryForwardRoutes);
+app.use("/api/gst", gstFilingRoutes);
+app.use("/api/gst", gstDashboardRoutes);
+app.use("/api/gst", gstRulesRoutes);   // ✅ NEW — Dynamic GST Rules Engine
+*/
+
+// ── Also fix: products route needs getAll now, add to server.js ──────────────
+// The /api/products route already exists but the controller now exports getProducts.
+// No server.js change needed — just deploy the new product.controller.js + product.routes.js
+
+// ══════════════════════════════════════════════════════════════
+// QUICK COPY-PASTE: full import block addition
+// ══════════════════════════════════════════════════════════════
+// import gstRulesRoutes from "./routes/gstRules.routes.js";
+// (place after the gstDashboardRoutes import)

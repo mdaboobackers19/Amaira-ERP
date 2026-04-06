@@ -1,10 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { brandApi, categoryApi, productApi, variantApi } from '../../services/api'
-import { Plus, Package, ChevronRight } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Modal from '../../components/ui/Modal'
 
 const TABS = ['Brands', 'Categories', 'Products', 'Variants']
+
+// ── Help text ──────────────────────────────────────────────
+const TAB_HELP = {
+  Brands:     'Brands represent clothing labels. Each brand has a unique code (e.g. AMA). You cannot delete a brand if products are linked — reassign first.',
+  Categories: '3-level hierarchy: Main → Sub → Product Type. Products must link to Level 3 only. Cannot delete if children or products exist.',
+  Products:   'A product is a style (e.g. "Premium Hijab"). It links Brand + Category. Add variants for each size/color combination.',
+  Variants:   'Each variant is one SKU — a specific size/color of a product with its own barcode, cost price, and selling price.',
+}
+
+// ── GST rate helper (March 2026) ──────────────────────────
+const getGSTRate = (price) => price > 2500 ? 18 : 5
 
 export default function ProductsPage() {
   const [tab,        setTab]        = useState('Brands')
@@ -13,287 +23,473 @@ export default function ProductsPage() {
   const [products,   setProducts]   = useState([])
   const [variants,   setVariants]   = useState([])
   const [loading,    setLoading]    = useState(false)
-  const [modal,      setModal]      = useState(null)
+  const [modal,      setModal]      = useState(null)   // 'brand'|'category'|'product'|'variant'|'editBrand'|...
+  const [editTarget, setEditTarget] = useState(null)   // item being edited
+  const [selected,   setSelected]   = useState(new Set())  // multi-select IDs
+  const [globalQ,    setGlobalQ]    = useState('')     // global search
+  const [showHelp,   setShowHelp]   = useState(false)
 
-  // Load ALL reference data on mount so modals have what they need
+  // Load all reference data upfront
   useEffect(() => {
-    brandApi.getAll().then(r => setBrands(r.data)).catch(() => {})
-    categoryApi.getAll().then(r => setCategories(r.data)).catch(() => {})
+    brandApi.getAll().then(r => setBrands(r.data || [])).catch(() => {})
+    categoryApi.getAll().then(r => setCategories(r.data || [])).catch(() => {})
   }, [])
 
-  // Load tab-specific data when tab changes
-  useEffect(() => { fetchTabData() }, [tab])
+  useEffect(() => {
+    fetchTabData()
+    setSelected(new Set())
+    setGlobalQ('')
+  }, [tab])
 
-  const fetchTabData = async () => {
+  const fetchTabData = useCallback(async () => {
     setLoading(true)
     try {
       if (tab === 'Brands') {
-        const r = await brandApi.getAll(); setBrands(r.data)
+        const r = await brandApi.getAll(); setBrands(r.data || [])
       } else if (tab === 'Categories') {
-        const r = await categoryApi.getAll(); setCategories(r.data)
+        const r = await categoryApi.getAll(); setCategories(r.data || [])
       } else if (tab === 'Products') {
-        // Load all variants which include product info
-        const r = await variantApi.getAll()
-        // Extract unique products from variants
-        const seen = new Set()
-        const prods = []
-        r.data.forEach(v => {
-          if (v.product && !seen.has(v.product.id)) {
-            seen.add(v.product.id)
-            prods.push(v.product)
-          }
-        })
-        setProducts(prods)
+        const r = await productApi.getAll(); setProducts(r.data || [])
       } else if (tab === 'Variants') {
-        const r = await variantApi.getAll(); setVariants(r.data)
+        const r = await variantApi.getAll(); setVariants(r.data || [])
       }
     } catch { toast.error('Failed to load data') }
     finally { setLoading(false) }
+  }, [tab])
+
+  // ── Global search filter ─────────────────────────────────
+  const filterRows = (rows) => {
+    if (!globalQ.trim()) return rows
+    const q = globalQ.toLowerCase()
+    return rows.filter(row => JSON.stringify(row).toLowerCase().includes(q))
   }
 
-  // Map tab name → modal key
-  const getModalKey = () => {
-    if (tab === 'Brands')     return 'brand'
-    if (tab === 'Categories') return 'category'
-    if (tab === 'Products')   return 'product'
-    if (tab === 'Variants')   return 'variant'
-    return null
+  // ── Selection helpers ────────────────────────────────────
+  const currentRows = tab === 'Brands' ? brands
+    : tab === 'Categories' ? categories
+    : tab === 'Products'   ? products
+    : variants
+
+  const filteredRows = filterRows(currentRows)
+
+  const toggleSelect  = (id) => setSelected(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const selectAll     = () => setSelected(new Set(filteredRows.map(r => r.id)))
+  const clearSelected = () => setSelected(new Set())
+  const isSelected    = (id) => selected.has(id)
+  const allSelected   = filteredRows.length > 0 && filteredRows.every(r => selected.has(r.id))
+
+  // ── Delete single ────────────────────────────────────────
+  const handleDelete = async (id) => {
+    if (!window.confirm('Delete this item? This cannot be undone.')) return
+    try {
+      if (tab === 'Brands')     await brandApi.delete(id)
+      if (tab === 'Categories') await categoryApi.delete(id)
+      if (tab === 'Products')   await productApi.delete(id)
+      if (tab === 'Variants')   await variantApi.delete(id)
+      toast.success('Deleted')
+      fetchTabData()
+    } catch (e) { toast.error(e.response?.data?.message || 'Delete failed') }
   }
+
+  // ── Bulk delete ──────────────────────────────────────────
+  const handleBulkDelete = async () => {
+    if (!selected.size) return
+    if (!window.confirm(`Delete ${selected.size} selected item(s)? This cannot be undone.`)) return
+    const ids = [...selected]
+    try {
+      if (tab === 'Brands')     await brandApi.bulkDelete(ids)
+      if (tab === 'Categories') await categoryApi.bulkDelete(ids)
+      if (tab === 'Products')   await productApi.bulkDelete ? productApi.bulkDelete(ids) : Promise.reject({ response: { data: { message: 'Bulk delete not implemented for products yet' } } })
+      if (tab === 'Variants')   await variantApi.bulkDelete(ids)
+      toast.success(`${ids.length} item(s) deleted`)
+      clearSelected()
+      fetchTabData()
+    } catch (e) { toast.error(e.response?.data?.message || 'Bulk delete failed') }
+  }
+
+  // ── Edit modal opener ────────────────────────────────────
+  const openEdit = (item) => {
+    setEditTarget(item)
+    if (tab === 'Brands')     setModal('editBrand')
+    if (tab === 'Categories') setModal('editCategory')
+    if (tab === 'Products')   setModal('editProduct')
+    if (tab === 'Variants')   setModal('editVariant')
+  }
+
+  const modalTitle = tab.slice(0, -1)
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between page-header">
+
+      {/* ── Header ─── */}
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="page-title">Products</h1>
+          <h1 className="page-title flex items-center gap-2">
+            Catalog
+            <button onClick={() => setShowHelp(!showHelp)}
+              className="text-outline hover:text-primary transition-colors p-1 rounded-lg">
+              <span className="material-symbols-outlined text-base">help_outline</span>
+            </button>
+          </h1>
           <p className="page-subtitle">Manage brands, categories, products & variants</p>
         </div>
-        <button onClick={() => setModal(getModalKey())} className="btn-primary">
-          <Plus size={14} /> Add {tab.slice(0, -1)}
+        <button onClick={() => { setEditTarget(null); setModal(tab === 'Brands' ? 'brand' : tab === 'Categories' ? 'category' : tab === 'Products' ? 'product' : 'variant') }}
+          className="btn-primary">
+          <span className="material-symbols-outlined text-sm">add</span>
+          Add {modalTitle}
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1 bg-surface-container-low p-1 rounded-xl border border-outline-variant/15 w-fit">
-        {TABS.map(t => (
-          <button key={t} onClick={() => setTab(t)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200
-              ${tab === t
-                ? 'bg-primary/15 text-primary-dim border border-primary/25'
-                : 'text-on-surface-variant hover:text-on-surface'}`}>
-            {t}
-          </button>
-        ))}
+      {/* ── Help ─── */}
+      {showHelp && (
+        <div className="glass-card p-4 border-l-4 border-primary/50 animate-slide-up">
+          <div className="flex items-start gap-3">
+            <span className="material-symbols-outlined text-primary mt-0.5">info</span>
+            <div>
+              <p className="text-on-surface text-sm font-semibold mb-1">{tab}</p>
+              <p className="text-on-surface-variant text-xs leading-relaxed">{TAB_HELP[tab]}</p>
+              <p className="text-outline text-xs mt-2">💡 Use the pencil icon to edit a row. Checkbox + Delete for bulk delete.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Tabs ─── */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex gap-1 bg-surface-container-low p-1 rounded-xl border border-outline-variant/15 w-fit">
+          {TABS.map(t => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all
+                ${tab === t ? 'bg-primary/15 text-primary border border-primary/25' : 'text-on-surface-variant hover:text-on-surface'}`}>
+              {t}
+              <span className={`ml-1.5 text-[10px] ${tab === t ? 'text-primary/70' : 'text-outline'}`}>
+                {t === 'Brands' ? brands.length : t === 'Categories' ? categories.length : t === 'Products' ? products.length : variants.length}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* ── Global Search ─── */}
+        <div className="relative flex-1 max-w-xs">
+          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-sm">search</span>
+          <input className="input-field pl-9 py-2 text-xs" placeholder={`Search ${tab.toLowerCase()}...`}
+            value={globalQ} onChange={e => { setGlobalQ(e.target.value); clearSelected() }} />
+          {globalQ && (
+            <button onClick={() => setGlobalQ('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-outline hover:text-on-surface text-xs">✕</button>
+          )}
+        </div>
       </div>
 
-      {/* Table */}
-      <div className="card">
+      {/* ── Bulk action bar ─── */}
+      {selected.size > 0 && (
+        <div className="flex items-center gap-3 px-4 py-3 bg-primary/10 border border-primary/25 rounded-xl animate-slide-up">
+          <span className="material-symbols-outlined text-primary text-sm">check_box</span>
+          <span className="text-primary text-sm font-semibold">{selected.size} selected</span>
+          <button onClick={handleBulkDelete}
+            className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-error/10 text-error border border-error/25 hover:bg-error/20 transition-colors text-xs font-medium">
+            <span className="material-symbols-outlined text-sm">delete</span>
+            Delete Selected
+          </button>
+          <button onClick={clearSelected}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-white/5 text-on-surface-variant text-xs transition-colors">
+            <span className="material-symbols-outlined text-sm">close</span>Clear
+          </button>
+        </div>
+      )}
+
+      {/* ── Table ─── */}
+      <div className="glass-card overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-outline text-sm">Loading...</div>
+          <div className="p-12 text-center">
+            <div className="w-8 h-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-3" />
+            <p className="text-outline text-sm">Loading...</p>
+          </div>
+        ) : filteredRows.length === 0 ? (
+          <div className="p-12 text-center space-y-3">
+            <span className="material-symbols-outlined text-5xl text-outline/30 block">inventory_2</span>
+            <p className="text-outline text-sm">
+              {globalQ ? `No results for "${globalQ}"` : `No ${tab.toLowerCase()} yet`}
+            </p>
+          </div>
         ) : (
           <>
-            {tab === 'Brands'     && <BrandsTable     brands={brands} />}
-            {tab === 'Categories' && <CategoriesTable categories={categories} />}
-            {tab === 'Products'   && <ProductsTable   products={products} />}
-            {tab === 'Variants'   && <VariantsTable   variants={variants} />}
+            {tab === 'Brands' && (
+              <BrandsTable rows={filteredRows} selected={selected} allSelected={allSelected}
+                onSelectAll={allSelected ? clearSelected : selectAll}
+                onSelect={toggleSelect} onEdit={openEdit} onDelete={handleDelete} />
+            )}
+            {tab === 'Categories' && (
+              <CategoriesTable rows={filteredRows} selected={selected} allSelected={allSelected}
+                onSelectAll={allSelected ? clearSelected : selectAll}
+                onSelect={toggleSelect} onEdit={openEdit} onDelete={handleDelete} />
+            )}
+            {tab === 'Products' && (
+              <ProductsTable rows={filteredRows} selected={selected} allSelected={allSelected}
+                onSelectAll={allSelected ? clearSelected : selectAll}
+                onSelect={toggleSelect} onEdit={openEdit} onDelete={handleDelete} />
+            )}
+            {tab === 'Variants' && (
+              <VariantsTable rows={filteredRows} selected={selected} allSelected={allSelected}
+                onSelectAll={allSelected ? clearSelected : selectAll}
+                onSelect={toggleSelect} onEdit={openEdit} onDelete={handleDelete} />
+            )}
           </>
         )}
       </div>
 
-      {/* Modals */}
+      {/* ── Create Modals ─── */}
       {modal === 'brand'    && <BrandModal    onClose={() => setModal(null)} onSave={fetchTabData} />}
       {modal === 'category' && <CategoryModal onClose={() => setModal(null)} onSave={fetchTabData} categories={categories} />}
       {modal === 'product'  && <ProductModal  onClose={() => setModal(null)} onSave={fetchTabData} brands={brands} categories={categories} />}
       {modal === 'variant'  && <VariantModal  onClose={() => setModal(null)} onSave={fetchTabData} brands={brands} categories={categories} />}
+
+      {/* ── Edit Modals ─── */}
+      {modal === 'editBrand'    && <EditBrandModal    item={editTarget} onClose={() => { setModal(null); setEditTarget(null) }} onSave={fetchTabData} />}
+      {modal === 'editCategory' && <EditCategoryModal item={editTarget} onClose={() => { setModal(null); setEditTarget(null) }} onSave={fetchTabData} />}
+      {modal === 'editProduct'  && <EditProductModal  item={editTarget} onClose={() => { setModal(null); setEditTarget(null) }} onSave={fetchTabData} brands={brands} categories={categories} />}
+      {modal === 'editVariant'  && <EditVariantModal  item={editTarget} onClose={() => { setModal(null); setEditTarget(null) }} onSave={fetchTabData} products={products} />}
     </div>
   )
 }
 
-// ─── Tables ───────────────────────────────────────────────────────────────────
+// ─── TABLE COMPONENTS ─────────────────────────────────────
 
-function BrandsTable({ brands }) {
+function SelectCheckbox({ checked, onChange }) {
   return (
-    <div className="table-container rounded-xl border-0">
-      {brands.length === 0 ? <Empty label="No brands yet" /> : (
-        <table className="table">
-          <thead><tr><th>Brand Name</th><th>Code</th><th>Created</th></tr></thead>
-          <tbody>
-            {brands.map(b => (
-              <tr key={b.id}>
-                <td><span className="primary-text">{b.name}</span></td>
-                <td><span className="font-mono text-xs badge-cyan badge">{b.brandCode}</span></td>
-                <td>{new Date(b.createdAt).toLocaleDateString('en-IN')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+    <input type="checkbox" checked={checked} onChange={onChange}
+      className="w-3.5 h-3.5 rounded border-outline-variant/40 bg-surface-container accent-primary cursor-pointer" />
+  )
+}
+
+function RowActions({ onEdit, onDelete }) {
+  return (
+    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+      <button onClick={onEdit}
+        className="p-1.5 rounded-lg hover:bg-primary/10 text-outline hover:text-primary transition-colors"
+        title="Edit">
+        <span className="material-symbols-outlined text-sm">edit</span>
+      </button>
+      <button onClick={onDelete}
+        className="p-1.5 rounded-lg hover:bg-error/10 text-outline hover:text-error transition-colors"
+        title="Delete">
+        <span className="material-symbols-outlined text-sm">delete</span>
+      </button>
     </div>
   )
 }
 
-function CategoriesTable({ categories }) {
-  const levelColors = ['', 'badge-cyan', 'badge-blue', 'badge-green']
-  const levelLabels = ['', 'Main', 'Sub', 'Product Type']
+function BrandsTable({ rows, selected, allSelected, onSelectAll, onSelect, onEdit, onDelete }) {
   return (
-    <div className="table-container rounded-xl border-0">
-      {categories.length === 0 ? <Empty label="No categories yet" /> : (
-        <table className="table">
-          <thead><tr><th>Category</th><th>Level</th><th>Parent</th></tr></thead>
-          <tbody>
-            {categories.map(c => (
-              <tr key={c.id}>
-                <td>
-                  <div className="flex items-center gap-1">
-                    {Array(c.level - 1).fill(0).map((_, i) => (
-                      <ChevronRight key={i} size={10} className="text-outline" />
-                    ))}
-                    <span className="primary-text">{c.name}</span>
-                  </div>
-                </td>
-                <td><span className={`badge ${levelColors[c.level] || ''}`}>{levelLabels[c.level]}</span></td>
-                <td>{c.parent?.name || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
+    <table className="table">
+      <thead>
+        <tr>
+          <th className="w-8"><SelectCheckbox checked={allSelected} onChange={onSelectAll} /></th>
+          <th>Brand Name</th><th>Code</th><th>Products</th><th>Created</th><th className="w-16"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(b => (
+          <tr key={b.id} className={`group ${selected.has(b.id) ? 'bg-primary/5' : ''}`}>
+            <td><SelectCheckbox checked={selected.has(b.id)} onChange={() => onSelect(b.id)} /></td>
+            <td><span className="text-on-surface text-xs font-semibold">{b.name}</span></td>
+            <td><span className="font-mono text-xs badge badge-cyan">{b.brandCode}</span></td>
+            <td>
+              <span className={`text-xs font-medium ${b._count?.products > 0 ? 'text-primary' : 'text-outline'}`}>
+                {b._count?.products ?? '—'}
+              </span>
+            </td>
+            <td className="text-outline text-xs">{new Date(b.createdAt).toLocaleDateString('en-IN')}</td>
+            <td><RowActions onEdit={() => onEdit(b)} onDelete={() => onDelete(b.id)} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
-function ProductsTable({ products }) {
+function CategoriesTable({ rows, selected, allSelected, onSelectAll, onSelect, onEdit, onDelete }) {
+  const levelBadge = (l) => l === 1 ? 'badge-cyan' : l === 2 ? 'badge-blue' : 'badge-green'
+  const levelLabel = (l) => l === 1 ? 'Main' : l === 2 ? 'Sub' : 'Product Type'
   return (
-    <div className="table-container rounded-xl border-0">
-      {products.length === 0 ? (
-        <div className="p-8 text-center text-outline text-sm">
-          <Package size={32} className="mx-auto mb-3 opacity-20" />
-          No products yet. Click "Add Product" to create one.
-        </div>
-      ) : (
-        <table className="table">
-          <thead>
-            <tr><th>Product Name</th><th>Brand</th><th>Category</th><th>HSN Code</th><th>GST %</th></tr>
-          </thead>
-          <tbody>
-            {products.map(p => (
-              <tr key={p.id}>
-                <td><span className="primary-text">{p.name}</span></td>
-                <td>{p.brand?.name || '—'}</td>
-                <td>{p.category?.name || '—'}</td>
-                <td><span className="font-mono text-xs text-on-surface-variant">{p.hsnCode || '—'}</span></td>
-                <td>
-                  {p.gstPercent != null
-                    ? <span className="badge badge-cyan">{p.gstPercent}%</span>
-                    : <span className="text-outline text-xs">—</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
+    <table className="table">
+      <thead>
+        <tr>
+          <th className="w-8"><SelectCheckbox checked={allSelected} onChange={onSelectAll} /></th>
+          <th>Category</th><th>Level</th><th>Parent</th><th>Products</th><th className="w-16"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(c => (
+          <tr key={c.id} className={`group ${selected.has(c.id) ? 'bg-primary/5' : ''}`}>
+            <td><SelectCheckbox checked={selected.has(c.id)} onChange={() => onSelect(c.id)} /></td>
+            <td>
+              <div className="flex items-center gap-1" style={{ paddingLeft: `${(c.level - 1) * 12}px` }}>
+                {c.level > 1 && <span className="text-outline text-[10px]">└</span>}
+                <span className="text-on-surface text-xs font-medium">{c.name}</span>
+              </div>
+            </td>
+            <td><span className={`badge ${levelBadge(c.level)}`}>{levelLabel(c.level)}</span></td>
+            <td className="text-on-surface-variant text-xs">{c.parent?.name || '—'}</td>
+            <td className="text-outline text-xs">{c._count?.products ?? 0}</td>
+            <td><RowActions onEdit={() => onEdit(c)} onDelete={() => onDelete(c.id)} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
-function VariantsTable({ variants }) {
+function ProductsTable({ rows, selected, allSelected, onSelectAll, onSelect, onEdit, onDelete }) {
   return (
-    <div className="table-container rounded-xl border-0">
-      {variants.length === 0 ? <Empty label="No variants yet" /> : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Product</th><th>Brand</th><th>Size</th><th>Color</th>
-              <th>Barcode</th><th>HSN</th><th>GST%</th><th>Cost</th><th>Selling</th>
+    <table className="table">
+      <thead>
+        <tr>
+          <th className="w-8"><SelectCheckbox checked={allSelected} onChange={onSelectAll} /></th>
+          <th>Product</th><th>Brand</th><th>Category</th><th>HSN</th><th>Variants</th><th className="w-16"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(p => (
+          <tr key={p.id} className={`group ${selected.has(p.id) ? 'bg-primary/5' : ''}`}>
+            <td><SelectCheckbox checked={selected.has(p.id)} onChange={() => onSelect(p.id)} /></td>
+            <td><span className="text-on-surface text-xs font-semibold">{p.name}</span></td>
+            <td>
+              <span className="text-on-surface-variant text-xs">
+                {p.brand?.name || '—'}
+                {p.brand?.brandCode && <span className="ml-1 font-mono text-[10px] text-outline">({p.brand.brandCode})</span>}
+              </span>
+            </td>
+            <td className="text-on-surface-variant text-xs">{p.category?.name || '—'}</td>
+            <td><span className="font-mono text-[10px] text-on-surface-variant">{p.hsnCode || '—'}</span></td>
+            <td>
+              <span className={`text-xs font-medium ${p._count?.variants > 0 ? 'text-primary' : 'text-outline'}`}>
+                {p._count?.variants ?? 0}
+              </span>
+            </td>
+            <td><RowActions onEdit={() => onEdit(p)} onDelete={() => onDelete(p.id)} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function VariantsTable({ rows, selected, allSelected, onSelectAll, onSelect, onEdit, onDelete }) {
+  return (
+    <table className="table">
+      <thead>
+        <tr>
+          <th className="w-8"><SelectCheckbox checked={allSelected} onChange={onSelectAll} /></th>
+          <th>Product</th><th>Brand</th><th>Size</th><th>Color</th>
+          <th>Barcode</th><th>Cost</th><th>Selling</th><th>GST%</th><th>Stock</th><th className="w-16"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(v => {
+          const totalStock = v.branchStocks?.reduce((s, b) => s + b.stockQty, 0) ?? 0
+          const gst = getGSTRate(v.sellingPrice)
+          return (
+            <tr key={v.id} className={`group ${selected.has(v.id) ? 'bg-primary/5' : ''}`}>
+              <td><SelectCheckbox checked={selected.has(v.id)} onChange={() => onSelect(v.id)} /></td>
+              <td><span className="text-on-surface text-xs font-medium">{v.product?.name || '—'}</span></td>
+              <td className="text-on-surface-variant text-xs">{v.product?.brand?.name || '—'}</td>
+              <td className="text-on-surface text-xs">{v.size}</td>
+              <td>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-full border border-outline-variant/20 flex-shrink-0"
+                       style={{ background: v.color?.toLowerCase() }} />
+                  <span className="text-on-surface-variant text-xs">{v.color}</span>
+                </div>
+              </td>
+              <td><span className="font-mono text-[10px] text-outline">{v.barcode}</span></td>
+              <td className="text-on-surface-variant text-xs">₹{v.costPrice?.toLocaleString('en-IN')}</td>
+              <td className="text-primary font-medium text-xs">₹{v.sellingPrice?.toLocaleString('en-IN')}</td>
+              <td>
+                <span className={`badge ${gst === 18 ? 'badge-orange' : 'badge-cyan'}`}>{gst}%</span>
+              </td>
+              <td>
+                <span className={`text-xs font-semibold ${totalStock > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {totalStock}
+                </span>
+              </td>
+              <td><RowActions onEdit={() => onEdit(v)} onDelete={() => onDelete(v.id)} /></td>
             </tr>
-          </thead>
-          <tbody>
-            {variants.map(v => (
-              <tr key={v.id}>
-                <td><span className="primary-text">{v.product?.name || '—'}</span></td>
-                <td>{v.product?.brand?.name || '—'}</td>
-                <td>{v.size}</td>
-                <td>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full border border-outline-variant/20 flex-shrink-0"
-                         style={{ background: v.color?.toLowerCase() }} />
-                    {v.color}
-                  </div>
-                </td>
-                <td><span className="font-mono text-xs text-outline">{v.barcode}</span></td>
-                <td><span className="font-mono text-xs text-on-surface-variant">{v.product?.hsnCode || '—'}</span></td>
-                <td>
-                  {v.product?.gstPercent != null
-                    ? <span className="badge badge-cyan">{v.product.gstPercent}%</span>
-                    : '—'}
-                </td>
-                <td>₹{v.costPrice?.toLocaleString('en-IN')}</td>
-                <td className="text-primary font-medium">₹{v.sellingPrice?.toLocaleString('en-IN')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
+          )
+        })}
+      </tbody>
+    </table>
   )
 }
 
-function Empty({ label }) {
-  return <div className="p-8 text-center text-outline text-sm">{label}</div>
-}
+// ─── CREATE MODALS ────────────────────────────────────────
 
-// ─── Modals ───────────────────────────────────────────────────────────────────
+function Field({ label, value, onChange, placeholder, type = 'text', note }) {
+  return (
+    <div>
+      <label className="label">{label}</label>
+      <input type={type} className="input-field" placeholder={placeholder} value={value}
+        onChange={e => onChange(e.target.value)} />
+      {note && <p className="text-outline text-[10px] mt-0.5">{note}</p>}
+    </div>
+  )
+}
 
 function BrandModal({ onClose, onSave }) {
-  const [form,    setForm]    = useState({ name: '', brandCode: '' })
+  const [form, setForm] = useState({ name: '', brandCode: '' })
   const [loading, setLoading] = useState(false)
-
   const submit = async () => {
     if (!form.name || !form.brandCode) { toast.error('All fields required'); return }
     setLoading(true)
-    try {
-      await brandApi.create(form)
-      toast.success('Brand created!')
-      onSave(); onClose()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    try { await brandApi.create(form); toast.success('Brand created!'); onSave(); onClose() }
+    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
     finally { setLoading(false) }
   }
-
   return (
     <Modal title="New Brand" onClose={onClose}>
       <div className="space-y-4">
-        <Field label="Brand Name"  value={form.name}      onChange={v => setForm(p => ({ ...p, name: v }))}                       placeholder="e.g. Amaira" />
-        <Field label="Brand Code"  value={form.brandCode} onChange={v => setForm(p => ({ ...p, brandCode: v.toUpperCase() }))}    placeholder="e.g. AMA (3 letters)" />
-        <div className="flex gap-3 pt-2">
-          <button onClick={onClose}                         className="btn-secondary flex-1 justify-center">Cancel</button>
-          <button onClick={submit}  disabled={loading}      className="btn-primary   flex-1 justify-center">{loading ? 'Creating...' : 'Create Brand'}</button>
-        </div>
+        <Field label="Brand Name" value={form.name} onChange={v => setForm(p => ({ ...p, name: v }))} placeholder="e.g. Amaira" />
+        <Field label="Brand Code" value={form.brandCode} onChange={v => setForm(p => ({ ...p, brandCode: v.toUpperCase() }))} placeholder="e.g. AMA" note="Short unique code, max 5 chars" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Create Brand" />
+      </div>
+    </Modal>
+  )
+}
+
+function EditBrandModal({ item, onClose, onSave }) {
+  const [form, setForm] = useState({ name: item?.name || '', brandCode: item?.brandCode || '' })
+  const [loading, setLoading] = useState(false)
+  const submit = async () => {
+    setLoading(true)
+    try { await brandApi.update(item.id, form); toast.success('Brand updated!'); onSave(); onClose() }
+    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    finally { setLoading(false) }
+  }
+  return (
+    <Modal title="Edit Brand" onClose={onClose}>
+      <div className="space-y-4">
+        <Field label="Brand Name" value={form.name} onChange={v => setForm(p => ({ ...p, name: v }))} placeholder="Brand name" />
+        <Field label="Brand Code" value={form.brandCode} onChange={v => setForm(p => ({ ...p, brandCode: v.toUpperCase() }))} placeholder="AMA" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Save Changes" />
       </div>
     </Modal>
   )
 }
 
 function CategoryModal({ onClose, onSave, categories }) {
-  const [form,    setForm]    = useState({ name: '', level: '1', parentId: '' })
+  const [form, setForm] = useState({ name: '', level: '1', parentId: '' })
   const [loading, setLoading] = useState(false)
-
   const parentCandidates = categories.filter(c => c.level === Number(form.level) - 1)
-
   const submit = async () => {
     if (!form.name) { toast.error('Name required'); return }
-    if (Number(form.level) > 1 && !form.parentId) { toast.error('Please select a parent category'); return }
+    if (Number(form.level) > 1 && !form.parentId) { toast.error('Select parent'); return }
     setLoading(true)
     try {
-      await categoryApi.create({
-        name:     form.name,
-        level:    Number(form.level),
-        parentId: form.parentId || undefined,
-      })
-      toast.success('Category created!')
-      onSave(); onClose()
+      await categoryApi.create({ name: form.name, level: Number(form.level), parentId: form.parentId || undefined })
+      toast.success('Category created!'); onSave(); onClose()
     } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
     finally { setLoading(false) }
   }
-
   return (
     <Modal title="New Category" onClose={onClose}>
       <div className="space-y-4">
@@ -309,161 +505,139 @@ function CategoryModal({ onClose, onSave, categories }) {
         </div>
         {Number(form.level) > 1 && (
           <div>
-            <label className="label">
-              Parent Category
-              {parentCandidates.length === 0 && (
-                <span className="text-red-400 ml-2 normal-case">
-                  — No Level {Number(form.level) - 1} categories exist yet
-                </span>
-              )}
-            </label>
-            <select className="select-field" value={form.parentId}
-              onChange={e => setForm(p => ({ ...p, parentId: e.target.value }))}>
-              <option value="">Select parent...</option>
-              {parentCandidates.map(c => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <label className="label">Parent Category</label>
+            {parentCandidates.length === 0
+              ? <p className="text-error text-xs">No Level {Number(form.level) - 1} categories. Create one first.</p>
+              : <select className="select-field" value={form.parentId}
+                  onChange={e => setForm(p => ({ ...p, parentId: e.target.value }))}>
+                  <option value="">Select parent...</option>
+                  {parentCandidates.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+            }
           </div>
         )}
-        <div className="flex gap-3 pt-2">
-          <button onClick={onClose}               className="btn-secondary flex-1 justify-center">Cancel</button>
-          <button onClick={submit} disabled={loading} className="btn-primary flex-1 justify-center">{loading ? 'Creating...' : 'Create Category'}</button>
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Create Category" />
+      </div>
+    </Modal>
+  )
+}
+
+function EditCategoryModal({ item, onClose, onSave }) {
+  const [form, setForm] = useState({ name: item?.name || '' })
+  const [loading, setLoading] = useState(false)
+  const submit = async () => {
+    setLoading(true)
+    try { await categoryApi.update(item.id, form); toast.success('Category updated!'); onSave(); onClose() }
+    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    finally { setLoading(false) }
+  }
+  return (
+    <Modal title="Edit Category" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface-variant">
+          Level {item?.level} · Parent: {item?.parent?.name || 'None'}
         </div>
+        <Field label="Category Name" value={form.name} onChange={v => setForm({ name: v })} placeholder="Category name" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Save Changes" />
       </div>
     </Modal>
   )
 }
 
 function ProductModal({ onClose, onSave, brands, categories }) {
-  const [form,    setForm]    = useState({ name: '', brandId: '', categoryId: '', hsnCode: '', gstPercent: '5' })
+  const [form, setForm] = useState({ name: '', brandId: '', categoryId: '', hsnCode: '' })
   const [loading, setLoading] = useState(false)
-
   const lvl3 = categories.filter(c => c.level === 3)
-
   const submit = async () => {
-    if (!form.name)       { toast.error('Product name required'); return }
-    if (!form.brandId)    { toast.error('Select a brand'); return }
-    if (!form.categoryId) { toast.error('Select a product type (Level 3 category)'); return }
+    if (!form.name || !form.brandId || !form.categoryId) { toast.error('Name, brand, and product type required'); return }
     setLoading(true)
-    try {
-      await productApi.create({
-        name:       form.name,
-        brandId:    form.brandId,
-        categoryId: form.categoryId,
-        hsnCode:    form.hsnCode    || undefined,
-        gstPercent: form.gstPercent ? Number(form.gstPercent) : undefined,
-      })
-      toast.success('Product created!')
-      onSave(); onClose()
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    try { await productApi.create(form); toast.success('Product created!'); onSave(); onClose() }
+    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
     finally { setLoading(false) }
   }
-
   return (
     <Modal title="New Product" onClose={onClose}>
       <div className="space-y-4">
-        <Field label="Product Name" value={form.name}
-          onChange={v => setForm(p => ({ ...p, name: v }))} placeholder="e.g. Premium Hijab" />
-
+        <Field label="Product Name *" value={form.name} onChange={v => setForm(p => ({ ...p, name: v }))} placeholder="e.g. Premium Hijab" />
         <div>
-          <label className="label">Brand</label>
-          <select className="select-field" value={form.brandId}
-            onChange={e => setForm(p => ({ ...p, brandId: e.target.value }))}>
+          <label className="label">Brand *</label>
+          <select className="select-field" value={form.brandId} onChange={e => setForm(p => ({ ...p, brandId: e.target.value }))}>
             <option value="">Select brand...</option>
             {brands.map(b => <option key={b.id} value={b.id}>{b.name} ({b.brandCode})</option>)}
           </select>
         </div>
-
         <div>
-          <label className="label">Product Type (Level 3 Category only)</label>
-          <select className="select-field" value={form.categoryId}
-            onChange={e => setForm(p => ({ ...p, categoryId: e.target.value }))}>
-            <option value="">Select product type...</option>
-            {lvl3.length === 0
-              ? <option disabled>No Level 3 categories — create one first</option>
-              : lvl3.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <label className="label">Product Type * (Level 3 only)</label>
+          {lvl3.length === 0
+            ? <p className="text-error text-xs py-2">No Level 3 categories. Create one in Categories tab.</p>
+            : <select className="select-field" value={form.categoryId} onChange={e => setForm(p => ({ ...p, categoryId: e.target.value }))}>
+                <option value="">Select product type...</option>
+                {lvl3.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+          }
+        </div>
+        <Field label="HSN Code" value={form.hsnCode} onChange={v => setForm(p => ({ ...p, hsnCode: v }))} placeholder="e.g. 62046990" note="Optional — for GST filing" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Create Product" />
+      </div>
+    </Modal>
+  )
+}
+
+function EditProductModal({ item, onClose, onSave, brands, categories }) {
+  const [form, setForm] = useState({ name: item?.name || '', brandId: item?.brandId || '', categoryId: item?.categoryId || '', hsnCode: item?.hsnCode || '' })
+  const [loading, setLoading] = useState(false)
+  const lvl3 = categories.filter(c => c.level === 3)
+  const submit = async () => {
+    setLoading(true)
+    try { await productApi.update(item.id, form); toast.success('Product updated!'); onSave(); onClose() }
+    catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    finally { setLoading(false) }
+  }
+  return (
+    <Modal title="Edit Product" onClose={onClose}>
+      <div className="space-y-4">
+        <Field label="Product Name" value={form.name} onChange={v => setForm(p => ({ ...p, name: v }))} placeholder="Product name" />
+        <div>
+          <label className="label">Brand</label>
+          <select className="select-field" value={form.brandId} onChange={e => setForm(p => ({ ...p, brandId: e.target.value }))}>
+            {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
-          {lvl3.length === 0 && (
-            <p className="text-red-400 text-xs mt-1">
-              ⚠ You need a Level 3 (Product Type) category first. Go to Categories tab.
-            </p>
-          )}
         </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="HSN Code"   value={form.hsnCode}    onChange={v => setForm(p => ({ ...p, hsnCode: v }))}    placeholder="e.g. 62046990" />
-          <div>
-            <label className="label">GST %</label>
-            <select className="select-field" value={form.gstPercent}
-              onChange={e => setForm(p => ({ ...p, gstPercent: e.target.value }))}>
-              {['0', '5', '12', '18', '28'].map(g => (
-                <option key={g} value={g}>{g}%</option>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label className="label">Product Type</label>
+          <select className="select-field" value={form.categoryId} onChange={e => setForm(p => ({ ...p, categoryId: e.target.value }))}>
+            {lvl3.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
         </div>
-
-        <div className="flex gap-3 pt-2">
-          <button onClick={onClose}               className="btn-secondary flex-1 justify-center">Cancel</button>
-          <button onClick={submit} disabled={loading} className="btn-primary flex-1 justify-center">{loading ? 'Creating...' : 'Create Product'}</button>
-        </div>
+        <Field label="HSN Code" value={form.hsnCode} onChange={v => setForm(p => ({ ...p, hsnCode: v }))} placeholder="e.g. 62046990" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Save Changes" />
       </div>
     </Modal>
   )
 }
 
 function VariantModal({ onClose, onSave, brands, categories }) {
-  const [allVariants, setAllVariants] = useState([])
-  const [form, setForm] = useState({
-    productId: '', size: '', color: '', costPrice: '', sellingPrice: '', barcode: '',
-  })
-  const [newProduct, setNewProduct] = useState({ name: '', brandId: '', categoryId: '', hsnCode: '', gstPercent: '5' })
-  const [mode,    setMode]    = useState('new')
+  const [allProducts, setAllProducts] = useState([])
+  const [form, setForm] = useState({ productId: '', size: '', color: '', costPrice: '', sellingPrice: '', barcode: '' })
   const [loading, setLoading] = useState(false)
 
-  const lvl3 = categories.filter(c => c.level === 3)
-
-  // Load existing products for 'existing' mode
   useEffect(() => {
-    if (mode === 'existing') {
-      variantApi.getAll().then(r => setAllVariants(r.data)).catch(() => {})
-    }
-  }, [mode])
-
-  // Unique products from loaded variants
-  const existingProducts = (() => {
-    const seen = new Set(); const list = []
-    allVariants.forEach(v => { if (v.product && !seen.has(v.product.id)) { seen.add(v.product.id); list.push(v.product) } })
-    return list
-  })()
+    productApi.getAll().then(r => setAllProducts(r.data || [])).catch(() => {})
+  }, [])
 
   const submit = async () => {
-    if (!form.size || !form.color || !form.sellingPrice || !form.barcode) {
-      toast.error('Size, color, selling price and barcode are required'); return
+    if (!form.productId || !form.size || !form.color || !form.sellingPrice) {
+      toast.error('Product, size, color and selling price required'); return
     }
     setLoading(true)
     try {
-      let productId = form.productId
-      if (mode === 'new') {
-        if (!newProduct.name || !newProduct.brandId || !newProduct.categoryId) {
-          toast.error('Fill product name, brand and product type'); setLoading(false); return
-        }
-        const r = await productApi.create({
-          name: newProduct.name, brandId: newProduct.brandId, categoryId: newProduct.categoryId,
-          hsnCode: newProduct.hsnCode || undefined,
-          gstPercent: newProduct.gstPercent ? Number(newProduct.gstPercent) : undefined,
-        })
-        productId = r.data.product.id
-      }
-      if (!productId) { toast.error('Select a product'); setLoading(false); return }
       await variantApi.create({
-        productId,
+        productId:    form.productId,
         size:         form.size,
         color:        form.color,
         costPrice:    Number(form.costPrice || 0),
         sellingPrice: Number(form.sellingPrice),
-        barcode:      form.barcode,
+        barcode:      form.barcode || undefined,
       })
       toast.success('Variant created!')
       onSave(); onClose()
@@ -471,92 +645,102 @@ function VariantModal({ onClose, onSave, brands, categories }) {
     finally { setLoading(false) }
   }
 
+  const previewGST = form.sellingPrice ? getGSTRate(Number(form.sellingPrice)) : null
+
   return (
     <Modal title="New Variant" onClose={onClose} wide>
       <div className="space-y-4">
-        <div className="flex gap-2">
-          {[['new', 'Create New Product'], ['existing', 'Use Existing Product']].map(([m, label]) => (
-            <button key={m} onClick={() => setMode(m)}
-              className={`px-3 py-1.5 rounded-lg text-xs border transition-all
-                ${mode === m
-                  ? 'bg-primary/15 border-primary/30 text-primary-dim'
-                  : 'border-outline-variant/15 text-on-surface-variant hover:border-outline-variant/20'}`}>
-              {label}
-            </button>
-          ))}
+        <div>
+          <label className="label">Product *</label>
+          <select className="select-field" value={form.productId} onChange={e => setForm(p => ({ ...p, productId: e.target.value }))}>
+            <option value="">Select product...</option>
+            {allProducts.map(p => <option key={p.id} value={p.id}>{p.name} — {p.brand?.name}</option>)}
+          </select>
         </div>
-
-        {mode === 'new' ? (
-          <div className="grid grid-cols-2 gap-3 p-3 bg-surface-container rounded-lg border border-outline-variant/15">
-            <Field label="Product Name"  value={newProduct.name}
-              onChange={v => setNewProduct(p => ({ ...p, name: v }))}  placeholder="Product name" />
-            <div>
-              <label className="label">Brand</label>
-              <select className="select-field" value={newProduct.brandId}
-                onChange={e => setNewProduct(p => ({ ...p, brandId: e.target.value }))}>
-                <option value="">Select brand</option>
-                {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="label">Product Type (Level 3)</label>
-              <select className="select-field" value={newProduct.categoryId}
-                onChange={e => setNewProduct(p => ({ ...p, categoryId: e.target.value }))}>
-                <option value="">Select type</option>
-                {lvl3.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="label">HSN Code</label>
-              <input className="input-field" placeholder="e.g. 62046990"
-                value={newProduct.hsnCode} onChange={e => setNewProduct(p => ({ ...p, hsnCode: e.target.value }))} />
-            </div>
-            <div>
-              <label className="label">GST %</label>
-              <select className="select-field" value={newProduct.gstPercent}
-                onChange={e => setNewProduct(p => ({ ...p, gstPercent: e.target.value }))}>
-                {['0','5','12','18','28'].map(g => <option key={g} value={g}>{g}%</option>)}
-              </select>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <label className="label">Select Product</label>
-            <select className="select-field" value={form.productId}
-              onChange={e => setForm(p => ({ ...p, productId: e.target.value }))}>
-              <option value="">Select product...</option>
-              {existingProducts.map(p => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {p.brand?.name || ''} {p.gstPercent != null ? `(GST ${p.gstPercent}%)` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Size"             value={form.size}         onChange={v => setForm(p => ({ ...p, size: v }))}          placeholder="XS / S / M / L / XL / Free" />
-          <Field label="Color"            value={form.color}        onChange={v => setForm(p => ({ ...p, color: v }))}         placeholder="Black / Red / Navy Blue" />
-          <Field label="Cost Price (₹)"   value={form.costPrice}    onChange={v => setForm(p => ({ ...p, costPrice: v }))}     placeholder="0.00"    type="number" />
-          <Field label="Selling Price (₹)"value={form.sellingPrice} onChange={v => setForm(p => ({ ...p, sellingPrice: v }))} placeholder="0.00"    type="number" />
+          <Field label="Size *" value={form.size} onChange={v => setForm(p => ({ ...p, size: v }))} placeholder="S / M / L / Free Size" />
+          <Field label="Color *" value={form.color} onChange={v => setForm(p => ({ ...p, color: v }))} placeholder="Black / Navy / Maroon" />
+          <Field label="Cost Price (₹)" value={form.costPrice} onChange={v => setForm(p => ({ ...p, costPrice: v }))} placeholder="0" type="number" />
+          <div>
+            <Field label="Selling Price (₹) *" value={form.sellingPrice} onChange={v => setForm(p => ({ ...p, sellingPrice: v }))} placeholder="0" type="number" />
+            {previewGST && (
+              <p className={`text-[10px] mt-1 font-medium ${previewGST === 18 ? 'text-orange-400' : 'text-cyan-400'}`}>
+                GST: {previewGST}% (March 2026 rules: {previewGST === 18 ? '>₹2,500' : '≤₹2,500'}/piece)
+              </p>
+            )}
+          </div>
         </div>
-        <Field label="Barcode (unique)" value={form.barcode} onChange={v => setForm(p => ({ ...p, barcode: v }))} placeholder="Scan or type barcode" />
-
-        <div className="flex gap-3 pt-2">
-          <button onClick={onClose}               className="btn-secondary flex-1 justify-center">Cancel</button>
-          <button onClick={submit} disabled={loading} className="btn-primary flex-1 justify-center">{loading ? 'Creating...' : 'Create Variant'}</button>
-        </div>
+        <Field label="Barcode (optional — auto-generated if blank)" value={form.barcode} onChange={v => setForm(p => ({ ...p, barcode: v }))} placeholder="Leave blank for auto-generation" />
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Create Variant" />
       </div>
     </Modal>
   )
 }
 
-function Field({ label, value, onChange, placeholder, type = 'text' }) {
+function EditVariantModal({ item, onClose, onSave, products }) {
+  const [form, setForm] = useState({
+    productId:    item?.productId    || '',
+    size:         item?.size         || '',
+    color:        item?.color        || '',
+    costPrice:    item?.costPrice    ?? '',
+    sellingPrice: item?.sellingPrice ?? '',
+  })
+  const [loading, setLoading] = useState(false)
+  const previewGST = form.sellingPrice ? getGSTRate(Number(form.sellingPrice)) : null
+
+  const submit = async () => {
+    setLoading(true)
+    try {
+      await variantApi.update(item.id, {
+        size:         form.size,
+        color:        form.color,
+        costPrice:    Number(form.costPrice),
+        sellingPrice: Number(form.sellingPrice),
+        productId:    form.productId || undefined,
+      })
+      toast.success('Variant updated!'); onSave(); onClose()
+    } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+    finally { setLoading(false) }
+  }
+
   return (
-    <div>
-      <label className="label">{label}</label>
-      <input type={type} className="input-field" placeholder={placeholder} value={value}
-        onChange={e => onChange(e.target.value)} />
+    <Modal title="Edit Variant" onClose={onClose} wide>
+      <div className="space-y-4">
+        <div className="px-3 py-2 bg-surface-container rounded-lg text-xs font-mono text-on-surface-variant">
+          Barcode: {item?.barcode}
+        </div>
+        <div>
+          <label className="label">Product</label>
+          <select className="select-field" value={form.productId} onChange={e => setForm(p => ({ ...p, productId: e.target.value }))}>
+            {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Size" value={form.size} onChange={v => setForm(p => ({ ...p, size: v }))} placeholder="Size" />
+          <Field label="Color" value={form.color} onChange={v => setForm(p => ({ ...p, color: v }))} placeholder="Color" />
+          <Field label="Cost Price (₹)" value={form.costPrice} onChange={v => setForm(p => ({ ...p, costPrice: v }))} type="number" placeholder="0" />
+          <div>
+            <Field label="Selling Price (₹)" value={form.sellingPrice} onChange={v => setForm(p => ({ ...p, sellingPrice: v }))} type="number" placeholder="0" />
+            {previewGST && (
+              <p className={`text-[10px] mt-1 ${previewGST === 18 ? 'text-orange-400' : 'text-cyan-400'}`}>
+                GST: {previewGST}%
+              </p>
+            )}
+          </div>
+        </div>
+        <ModalFooter onClose={onClose} onSave={submit} loading={loading} label="Save Changes" />
+      </div>
+    </Modal>
+  )
+}
+
+function ModalFooter({ onClose, onSave, loading, label }) {
+  return (
+    <div className="flex gap-3 pt-2">
+      <button onClick={onClose} className="btn-secondary flex-1 justify-center">Cancel</button>
+      <button onClick={onSave} disabled={loading} className="btn-primary flex-1 justify-center">
+        {loading ? 'Saving...' : label}
+      </button>
     </div>
   )
 }

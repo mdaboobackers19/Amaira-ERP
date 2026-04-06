@@ -1,8 +1,7 @@
-import { PrismaClient } from "@prisma/client";
+import prisma from "../lib/prisma.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
-const prisma = new PrismaClient();
 
 export const login = async (req, res) => {
   try {
@@ -54,6 +53,7 @@ export const login = async (req, res) => {
       token,
       user: {
         id: user.id,
+		employeeId: user.employeeId,
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,

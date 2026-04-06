@@ -214,6 +214,7 @@ model Sale {
   
   branchId 			String
   branch   			Branch @relation(fields: [branchId], references: [id])
+  
 }
 
 enum SaleType {
@@ -350,39 +351,39 @@ enum DiscountType {
 }
 
 model CompanyProfile {
-  id        String   @id @default(uuid())
-  name      String
-  address   String
-  city      String
-  state     String
-  pincode   String
-  country   String   @default("India")
-  gstNumber String?
-  phone     String?
-  email     String?
-  logoUrl   String?
-  createdAt DateTime @default(now())
+  id        				String   @id @default(uuid())
+  name      				String
+  address   				String
+  city      				String
+  state     				String
+  pincode   				String
+  country   				String   @default("India")
+  gstNumber 				String?
+  phone     				String?
+  email     				String?
+  logoUrl   				String?
+  createdAt 				DateTime @default(now())
 }
 
 model GSTLedger {
-  id String @id @default(uuid())
+  id 						String @id @default(uuid())
+					
+  month 					Int
+  year  					Int
 
-  month Int
-  year  Int
+  outputGST    				Float
+  inputGST     				Float
+  netGST       				Float
+  carryForward 				Float
+			
+  payableGST 				Float @default(0)
 
-  outputGST    Float
-  inputGST     Float
-  netGST       Float
-  carryForward Float
+  filingStatus 				FilingStatus @default(PENDING)
+  challanNo    				String?
+  paymentDate  				DateTime?
+  filedDate    				DateTime?
 
-  payableGST Float @default(0)
-
-  filingStatus FilingStatus @default(PENDING)
-  challanNo    String?
-  paymentDate  DateTime?
-  filedDate    DateTime?
-
-  createdAt DateTime @default(now())
+  createdAt 				DateTime @default(now())
 
   @@unique([month, year], name: "month_year")
 }
@@ -393,20 +394,20 @@ enum FilingStatus {
   FILED
 }
 model Expense {
-  id          String   @id @default(uuid())
-
-  title       String
-  description String?
-
-  amount      Float
-  category    ExpenseCategory
-
-  expenseDate DateTime @default(now())
-
-  createdAt   DateTime @default(now())
-  
-  branchId String
-  branch   Branch @relation(fields: [branchId], references: [id])
+  id          				String   @id @default(uuid())
+			
+  title       				String
+  description 				String?
+			
+  amount      				Float
+  category    				ExpenseCategory
+			
+  expenseDate 				DateTime @default(now())
+			
+  createdAt   				DateTime @default(now())
+			
+  branchId 					String
+  branch   					Branch @relation(fields: [branchId], references: [id])
 }
 
 enum ExpenseCategory {
@@ -421,43 +422,43 @@ enum ExpenseCategory {
 }
 
 model Branch {
-  id        String   @id @default(uuid())
-  name      String
-  code      String   @unique
-  address   String?
-  city      String
-  state     String
-  pincode   String?
-  isActive  Boolean  @default(true)
+  id        				String   @id @default(uuid())
+  name      				String
+  code      				String   @unique
+  address   				String?
+  city      				String
+  state     				String
+  pincode   				String?
+  isActive  				Boolean  @default(true)
+					
+  createdAt 				DateTime @default(now())
 
-  createdAt DateTime @default(now())
+  userBranches 				UserBranch[]   // 🔥 NEW
 
-  userBranches UserBranch[]   // 🔥 NEW
+  sales     				Sale[]
+  purchases 				Purchase[]
+  expenses  				Expense[]
+  stockMovements 			StockMovement[]
+  branchStocks 				BranchStock[]
 
-  sales     Sale[]
-  purchases Purchase[]
-  expenses  Expense[]
-  stockMovements StockMovement[]
-  branchStocks BranchStock[]
-
-  outgoingTransfers StockTransfer[] @relation("FromBranch")
-  incomingTransfers StockTransfer[] @relation("ToBranch")
+  outgoingTransfers 		StockTransfer[] @relation("FromBranch")
+  incomingTransfers 		StockTransfer[] @relation("ToBranch")
 }
 
 model UserBranch {
-  id        String  @id @default(uuid())
-
-  userId    String
-  user      User    @relation(fields: [userId], references: [id])
-
-  branchId  String
-  branch    Branch  @relation(fields: [branchId], references: [id])
-
-  isPrimary Boolean @default(false)  // Default login branch
-
-  createdAt DateTime @default(now())
+  id        				String  @id @default(uuid())
+					
+  userId    				String
+  user      				User    @relation(fields: [userId], references: [id])
+					
+  branchId  				String
+  branch    				Branch  @relation(fields: [branchId], references: [id])
+					
+  isPrimary 				Boolean @default(false)  // Default login branch
+					
+  createdAt 				DateTime @default(now())
   
-  permission UserBranchPermission
+  permission 				UserBranchPermission
 
   @@unique([userId, branchId])
   
@@ -470,68 +471,81 @@ enum UserBranchPermission {
 }
 
 model BranchStock {
-  id         String @id @default(uuid())
-
-  branchId   String
-  branch     Branch @relation(fields: [branchId], references: [id])
-
-  variantId  String
-  variant    ProductVariant @relation(fields: [variantId], references: [id])
-
-  stockQty   Int @default(0)
+  id         				String @id @default(uuid())
+				
+  branchId   				String
+  branch     				Branch @relation(fields: [branchId], references: [id])
+				
+  variantId  				String
+  variant    				ProductVariant @relation(fields: [variantId], references: [id])
+				
+  stockQty   				Int @default(0)
 
   @@unique([branchId, variantId], name: "branchId_variantId")
 }
 model StockTransfer {
-  id            String   @id @default(uuid())
-
-  fromBranchId  String
-  fromBranch    Branch   @relation("FromBranch", fields: [fromBranchId], references: [id])
-
-  toBranchId    String
-  toBranch      Branch   @relation("ToBranch", fields: [toBranchId], references: [id])
-
-  status        TransferStatus @default(PENDING)
-
-  createdBy     String
-  approvedBy    String?
-
-  approvalAt    DateTime?
-
-  createdAt     DateTime @default(now())
-
-  items         StockTransferItem[]
+  id            			String   @id @default(uuid())
+				
+  fromBranchId  			String
+  fromBranch    			Branch   @relation("FromBranch", fields: [fromBranchId], references: [id])
+				
+  toBranchId    			String
+  toBranch      			Branch   @relation("ToBranch", fields: [toBranchId], references: [id])
+				
+  status        			TransferStatus @default(PENDING)
+				
+  createdBy     			String?
+  approvedBy    			String?
+				
+  approvalAt    			DateTime?
+				
+  createdAt     			DateTime @default(now())
+				
+  comment					String?
+  approvalComment			String?
+		
+  initiatedBy 				String?
+  initiatedAt				DateTime?
+  initiateComment 			String?
+		
+  rejectedBy 				String?
+  rejectionAt				DateTime?
+  rejectionComment 			String?
+	
+	
+  items         			StockTransferItem[]
 }
 
 model StockTransferItem {
-  id            String   @id @default(uuid())
-
-  transferId    String
-  transfer      StockTransfer @relation(fields: [transferId], references: [id])
-
-  variantId     String
-  variant       ProductVariant @relation(fields: [variantId], references: [id])
-
-  quantity      Int
+  id            			String   @id @default(uuid())
+			
+  transferId    			String
+  transfer      			StockTransfer @relation(fields: [transferId], references: [id])
+			
+  variantId     			String
+  variant       			ProductVariant @relation(fields: [variantId], references: [id])
+			
+  quantity      			Int
 }
 
 enum TransferStatus {
   PENDING
   APPROVED
   REJECTED
+  INITIATED
 }
 
 
 model ProfileOption {
-  id            String   @id @default(uuid())
-  code          String   @unique
-  label         String
-  description   String?
-  type          String   // BOOLEAN | NUMBER
-  defaultValue  String?
-  min           Int?
-  max           Int?
-  createdAt     DateTime @default(now())
+  id            			String   @id @default(uuid())
+  code          			String   @unique
+  label         			String
+  description   			String?
+  type          			String   // BOOLEAN | NUMBER
+  defaultValue  			String?
+  min           			Int?
+  max           			Int?
+  createdAt     			DateTime @default(now())
 }
 
 enum Level {
@@ -540,38 +554,51 @@ enum Level {
 }
 
 model ProfileOptionValue {
-  id           String   @id @default(uuid())
-  optionCode   String
-  level        Level
-  username     String?
-  value        String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id           				String   @id @default(uuid())
+  optionCode   				String
+  level        				Level
+  username     				String?
+  value        				String
+  createdAt    				DateTime @default(now())
+  updatedAt    				DateTime @updatedAt
 
   @@unique([optionCode, level, username], name: "unique_option_scope")
   @@index([optionCode])
 }
 
 model AuditLog {
-  id          String   @id @default(uuid())
-  userId      String?
-  userEmail   String?
-  action      String
-  entity      String
-  entityId    String?
-  oldData     Json?
-  newData     Json?
-  branchId    String?
-  ipAddress   String?
-  createdAt   DateTime @default(now())
+  id          				String   @id @default(uuid())
+  userId      				String?
+  userEmail   				String?
+  action      				String
+  entity      				String
+  entityId    				String?
+  oldData     				Json?
+  newData     				Json?
+  branchId    				String?
+  ipAddress   				String?
+  createdAt   				DateTime @default(now())
 }
 
 model Notification {
-  id        String   @id @default(uuid())
-  title     String
-  message   String
-  type      String   // INFO | WARNING | ERROR | SUCCESS
-  status    String   @default("PENDING") // PENDING | READ
-  branchId  String?
-  createdAt DateTime @default(now())
+  id        				String   @id @default(uuid())
+  title     				String
+  message   				String
+  type      				String   // INFO | WARNING | ERROR | SUCCESS
+  status    				String   @default("PENDING") // PENDING | READ
+  branchId  				String?
+  createdAt 				DateTime @default(now())
+}
+model GstRule {
+  id            			String    @id @default(uuid())
+  name          			String
+  minPrice      			Float?    // null = no lower bound
+  maxPrice      			Float?    // null = no upper bound
+  gstPercent    			Float     // e.g. 5, 12, 18
+  hsnCode       			String?   // optional HSN filter
+  priority      			Int       @default(10) // lower = evaluated first
+  isActive      			Boolean   @default(true)
+  effectiveFrom 			DateTime  @default(now())
+  effectiveTo   			DateTime? // null = no expiry
+  createdAt     			DateTime  @default(now())
 }

@@ -1,0 +1,408 @@
+/* ══════════════════════════════════════════════════════════
+   LIGHT MODE COMPLETE FIX v2
+   
+   PASTE THIS AT THE END OF index.css
+   (replaces or supplements existing html.light block)
+
+   Problems fixed:
+   1. page-title hardcoded color: #dee5ff (cyan — invisible on white)
+   2. tab button text invisible (hardcoded dark colors)  
+   3. Role badge in topbar not visible
+   4. .badge-* classes had dark rgba backgrounds invisible on white
+   5. .card class had no light mode override
+   6. Table cell colors hardcoded dark
+   7. erp-table colors hardcoded dark
+   8. .section-label hardcoded
+   9. stat-card value colors hardcoded
+══════════════════════════════════════════════════════════ */
+
+/* ── Core CSS variable overrides for light ──────────────── */
+html.light {
+  --color-surface:                #f7f9fc;
+  --color-surface-dim:            #eef2f7;
+  --color-surface-container-low:  #f1f4f7;
+  --color-surface-container:      #eaeef3;
+  --color-surface-container-high: #e3e9ee;
+  --color-on-surface:             #1a2332;
+  --color-on-surface-variant:     #596065;
+  --color-outline:                #757c81;
+  --color-outline-variant:        #acb3b8;
+  --color-primary:                #006a6a;
+  --color-on-primary:             #ffffff;
+  --color-secondary:              #006a6c;
+  --color-tertiary:               #8523dd;
+  --color-error:                  #ac3434;
+  --color-border:                 rgba(0, 0, 0, 0.08);
+  --card-bg:                      rgba(255, 255, 255, 0.88);
+
+  background-color: #f7f9fc !important;
+  color: #1a2332 !important;
+}
+
+html.light body, html.light #root {
+  background-color: #f7f9fc !important;
+  color: #1a2332 !important;
+}
+
+/* ── Page titles — FIX: was color:#dee5ff (invisible on white) ─ */
+html.light .page-title {
+  color: #1a2332 !important;
+  -webkit-text-fill-color: #1a2332 !important;
+}
+
+html.light .page-subtitle {
+  color: #596065 !important;
+}
+
+/* ── Tab buttons — FIX: active tab text was invisible ──────── */
+html.light button[class*="nav-active"],
+html.light .nav-active {
+  background: linear-gradient(135deg, rgba(0,106,106,0.12), rgba(133,35,221,0.06)) !important;
+  color: #006a6a !important;
+}
+
+/* Generic tab/button text in light mode */
+html.light button {
+  color: inherit;
+}
+
+/* ── Role badge in topbar ────────────────────────────────── */
+html.light .text-primary\/70 {
+  color: rgba(0, 106, 106, 0.8) !important;
+}
+
+/* ── Badge classes — FIX: all had dark rgba backgrounds ────── */
+html.light .badge {
+  border-width: 1px;
+}
+
+html.light .badge-cyan {
+  background: rgba(0, 106, 106, 0.1) !important;
+  color: #005858 !important;
+  border-color: rgba(0, 106, 106, 0.2) !important;
+}
+
+html.light .badge-purple {
+  background: rgba(133, 35, 221, 0.1) !important;
+  color: #6a00b5 !important;
+  border-color: rgba(133, 35, 221, 0.2) !important;
+}
+
+html.light .badge-green {
+  background: rgba(5, 150, 105, 0.1) !important;
+  color: #065f46 !important;
+  border-color: rgba(5, 150, 105, 0.2) !important;
+}
+
+html.light .badge-red {
+  background: rgba(172, 52, 52, 0.1) !important;
+  color: #7f1d1d !important;
+  border-color: rgba(172, 52, 52, 0.2) !important;
+}
+
+html.light .badge-yellow {
+  background: rgba(180, 83, 9, 0.1) !important;
+  color: #92400e !important;
+  border-color: rgba(180, 83, 9, 0.2) !important;
+}
+
+html.light .badge-blue {
+  background: rgba(37, 99, 235, 0.1) !important;
+  color: #1e3a8a !important;
+  border-color: rgba(37, 99, 235, 0.2) !important;
+}
+
+html.light .badge-gold {
+  background: rgba(180, 83, 9, 0.1) !important;
+  color: #92400e !important;
+  border-color: rgba(180, 83, 9, 0.2) !important;
+}
+
+html.light .badge-orange {
+  background: rgba(133, 35, 221, 0.08) !important;
+  color: #8523dd !important;
+  border-color: rgba(133, 35, 221, 0.2) !important;
+}
+
+/* ── Card components ─────────────────────────────────────── */
+html.light .glass-card {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04) !important;
+  backdrop-filter: blur(16px) !important;
+}
+
+html.light .stat-card {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+}
+
+html.light .card {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+  border-radius: 0.75rem !important;
+}
+
+html.light .card-header {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+html.light .glass-panel {
+  background: rgba(241, 244, 247, 0.9) !important;
+  border: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+/* ── Sidebar ─────────────────────────────────────────────── */
+html.light .sidebar-base {
+  background: rgba(248, 250, 252, 0.97) !important;
+  border-right: 1px solid rgba(0, 0, 0, 0.06) !important;
+  box-shadow: none !important;
+}
+
+html.light .nav-item {
+  color: #596065 !important;
+}
+html.light .nav-item:hover {
+  background: rgba(0, 106, 106, 0.06) !important;
+  color: #1a2332 !important;
+}
+html.light .nav-item-active {
+  background: linear-gradient(135deg, rgba(0,106,106,0.14), rgba(133,35,221,0.06)) !important;
+  color: #006a6a !important;
+  border-right: 3px solid #006a6a !important;
+}
+
+/* ── Topbar ──────────────────────────────────────────────── */
+html.light .topbar {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06) !important;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04) !important;
+  backdrop-filter: blur(20px) !important;
+}
+
+/* ── Gradient text FIX: was cyan (invisible on white) ────── */
+html.light .gradient-text,
+html.light .gradient-text-cyan {
+  background: linear-gradient(135deg, #006a6a, #007575, #8523dd) !important;
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  background-clip: text !important;
+}
+
+/* ── Table — FIX: cells were hardcoded dark #a3aac4 ──────── */
+html.light table {
+  color: #1a2332 !important;
+}
+html.light table thead tr {
+  background-color: #f1f4f7 !important;
+}
+html.light table thead th {
+  color: #596065 !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+html.light table tbody tr {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04) !important;
+}
+html.light table tbody tr:hover {
+  background-color: rgba(0, 106, 106, 0.03) !important;
+}
+html.light table tbody td {
+  color: #1a2332 !important;
+}
+html.light .erp-table tbody td {
+  color: #1a2332 !important;
+}
+html.light .cell-primary {
+  color: #1a2332 !important;
+  font-weight: 500 !important;
+}
+html.light .primary-text {
+  color: #1a2332 !important;
+}
+
+/* ── Inputs / Selects ────────────────────────────────────── */
+html.light .input-field {
+  background: #f1f5f9 !important;
+  border: 1px solid #e2e8f0 !important;
+  color: #1a2332 !important;
+}
+html.light .input-field:focus {
+  background: #ffffff !important;
+  border-color: #006a6a !important;
+  box-shadow: 0 0 0 3px rgba(0,106,106,0.12) !important;
+}
+html.light .input-field::placeholder { color: #a0aab4 !important; }
+
+html.light .select-field {
+  background: #f1f5f9 !important;
+  border: 1px solid #e2e8f0 !important;
+  color: #1a2332 !important;
+}
+html.light .select-field option {
+  background: #ffffff !important;
+  color: #1a2332 !important;
+}
+
+/* ── Buttons ─────────────────────────────────────────────── */
+html.light .btn-primary {
+  background: linear-gradient(135deg, #006a6a, #007575, #8523dd) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 16px rgba(0,106,106,0.25) !important;
+}
+html.light .btn-secondary {
+  background: #f1f5f9 !important;
+  color: #1a2332 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+html.light .btn-secondary:hover { background: #e5eaf0 !important; }
+html.light .btn-ghost { color: #596065 !important; }
+html.light .btn-ghost:hover { background: rgba(0,0,0,0.05) !important; color: #1a2332 !important; }
+
+/* ── Stat card values ────────────────────────────────────── */
+html.light .font-display { color: #1a2332; }
+html.light .text-on-surface { color: #1a2332 !important; }
+html.light .text-on-surface-variant { color: #596065 !important; }
+html.light .text-outline { color: #757c81 !important; }
+html.light .text-primary { color: #006a6a !important; }
+html.light .text-secondary { color: #006a6c !important; }
+html.light .text-tertiary { color: #8523dd !important; }
+html.light .text-error { color: #ac3434 !important; }
+
+/* ── Section labels ──────────────────────────────────────── */
+html.light .section-label { color: #a0aab4 !important; }
+html.light .label { color: #596065 !important; }
+
+/* ── Surface utility ─────────────────────────────────────── */
+html.light .bg-surface-dim { background-color: #eef2f7 !important; }
+html.light .bg-surface-container-low { background-color: #f1f4f7 !important; }
+html.light .bg-surface-container { background-color: #eaeef3 !important; }
+html.light .bg-surface-container-high { background-color: #e3e9ee !important; }
+
+/* ── Borders ─────────────────────────────────────────────── */
+html.light .border-outline-variant\/15 { border-color: rgba(0,0,0,0.07) !important; }
+html.light .border-outline-variant\/10 { border-color: rgba(0,0,0,0.05) !important; }
+
+/* ── Scrollbar ───────────────────────────────────────────── */
+html.light ::-webkit-scrollbar-track { background: #f1f4f7; }
+html.light ::-webkit-scrollbar-thumb { background: #c5cad6; border-radius: 99px; }
+html.light ::-webkit-scrollbar-thumb:hover { background: #006a6a; }
+
+html.light .bg-orbs { opacity: 0.02 !important; }
+
+/* ══════════════════════════════════════════════════════════
+   LIGHT MODE ADDITIONS — append to end of light-mode-v2.css
+   
+   Fixes:
+   1. NewSalePage topbar strip shows dark in light mode
+   2. Report/GST/Transfer tab active highlight invisible
+   3. bg-primary/15 Tailwind opacity modifiers not caught by CSS
+   4. NewSale right panel bg in light mode
+   5. AutoPrint: no visual change (handled in JS)
+══════════════════════════════════════════════════════════ */
+
+/* ── Fix 1: NewSalePage topbar (bg-surface-container-low/80 backdrop-blur-md) ── */
+/* Tailwind /80 opacity modifier generates inline rgba, CSS can't override it.    */
+/* Target the strip by its flex+border combination instead.                        */
+html.light .flex.items-center.justify-between.px-5.py-3.border-b.border-outline-variant\/15.bg-surface-container-low\/80 {
+  background-color: rgba(248, 250, 252, 0.95) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Broader fix: any element with both backdrop-blur-md AND bg-surface-container-low */
+html.light [class*="bg-surface-container-low"][class*="backdrop-blur"] {
+  background-color: rgba(248, 250, 252, 0.95) !important;
+}
+
+/* NewSale right payment panel */
+html.light [class*="bg-surface-container-low\/40"] {
+  background-color: rgba(241, 244, 247, 0.6) !important;
+}
+
+/* ── Fix 2: Active tab buttons using bg-primary/15 (Tailwind dynamic) ── */
+/* These generate inline styles Tailwind can't override with CSS alone.   */
+/* We target all tab-like buttons when they have the active gradient.     */
+html.light button[class*="from-primary"][class*="to-tertiary"],
+html.light button[class*="bg-primary\/15"],
+html.light button[class*="bg-gradient-to-r"][class*="from-primary"] {
+  background: rgba(0, 106, 106, 0.12) !important;
+  color: #006a6a !important;
+  border-color: rgba(0, 106, 106, 0.25) !important;
+}
+
+/* Tab container backgrounds */
+html.light [class*="bg-surface-container-low"][class*="p-1"][class*="rounded"] {
+  background-color: #f1f4f7 !important;
+  border-color: rgba(0, 0, 0, 0.07) !important;
+}
+
+/* ── Fix 3: page-title gradient text remains visible ── */
+html.light .page-title {
+  color: #1a2332 !important;
+  -webkit-text-fill-color: #1a2332 !important;
+  background: none !important;
+}
+/* But keep gradient-text elements still gradient */
+html.light .page-title .gradient-text,
+html.light .gradient-text {
+  background: linear-gradient(135deg, #006a6a, #007575, #8523dd) !important;
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  background-clip: text !important;
+}
+
+/* ── Fix 4: Glass panel (used in NewSalePage cart) ── */
+html.light .glass-panel {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+}
+
+/* ── Fix 5: erp-table badge colors in light mode ── */
+html.light .badge-purple {
+  background: rgba(133, 35, 221, 0.08) !important;
+  color: #8523dd !important;
+  border-color: rgba(133, 35, 221, 0.2) !important;
+}
+
+html.light .badge-orange {
+  background: rgba(234, 88, 12, 0.08) !important;
+  color: #ea580c !important;
+  border-color: rgba(234, 88, 12, 0.2) !important;
+}
+
+/* ── Fix 6: Input field bg in light panels ── */
+html.light .glass-panel .input-field,
+html.light .glass-card .input-field {
+  background: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  color: #1a2332 !important;
+}
+
+/* ── Fix 7: Return page reason chips ── */
+html.light button[class*="rounded-full"][class*="border"] {
+  color: #596065;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+html.light button[class*="rounded-full"][class*="border"]:hover {
+  background: rgba(0, 106, 106, 0.06) !important;
+  color: #006a6a !important;
+}
+
+/* ── Fix 8: Sale list rows in light mode ── */
+html.light .bg-surface-container {
+  background-color: #eaeef3 !important;
+}
+html.light [class*="bg-surface-container"][class*="rounded-xl"][class*="border"] {
+  background-color: #f4f7fa !important;
+  border-color: rgba(0, 0, 0, 0.07) !important;
+}
+
+/* ── Fix 9: Stat card value in light mode ── */
+html.light .text-2xl.text-on-surface {
+  color: #1a2332 !important;
+}
+
+/* ── Fix 10: Notification count badge ── */
+html.light .bg-primary.rounded-full {
+  background: #006a6a !important;
+  color: #ffffff !important;
+}

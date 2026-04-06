@@ -1,19 +1,15 @@
 import express from "express";
 import { authenticate, authorize } from "../middleware/auth.middleware.js";
-import { createBrand, getBrands } from "../controllers/brand.controller.js";
+import {
+  createBrand, getBrands, updateBrand, deleteBrand, bulkDeleteBrands,
+} from "../controllers/brand.controller.js";
 
 const router = express.Router();
 
-// Only OWNER can create brand
-router.post(
-  "/create",
-  authenticate,
-  authorize("OWNER"),
-  //authorize("OWNER","INVENTORY"),
-  createBrand
-);
-
-// All logged-in users can view brands
-router.get("/", authenticate, getBrands);
+router.get(    "/",              authenticate,                  getBrands);
+router.post(   "/create",       authenticate, authorize("OWNER"), createBrand);
+router.patch(  "/:id",          authenticate, authorize("OWNER"), updateBrand);
+router.delete( "/bulk",         authenticate, authorize("OWNER"), bulkDeleteBrands);
+router.delete( "/:id",          authenticate, authorize("OWNER"), deleteBrand);
 
 export default router;

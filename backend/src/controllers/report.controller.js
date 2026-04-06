@@ -1,389 +1,388 @@
-import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+// ✅ FIXED: report.controller.js
+// Fixes applied over original:
+//   1. saleDate.toISOString() crash → safe saleEffectiveDate() helper
+//   2. Returns properly subtracted from revenue
+//   3. Return model has NO createdAt → uses only returnDate filter
+//   4. getGSTFilingEligibility restored (was accidentally removed in previous fix)
+//   5. Dead stock uses req.branchId correctly
+//   6. All date filters use OR [saleDate, createdAt] fallback
 
-/*
-=========================================
-GST Filing Eligibility
-=========================================
-*/
-export const getGSTFilingEligibility = async (req, res) => {
-  try {
-    const startOfYear = new Date(new Date().getFullYear(), 0, 1);
+import prisma from "../lib/prisma.js";
 
-    const sales = await prisma.sale.aggregate({
-      _sum: { totalAmount: true },
-      where: {
-        saleDate: { gte: startOfYear },
-      },
-    });
+const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-    const turnover = sales._sum.totalAmount || 0;
+// ✅ Safe: Sale has both saleDate and createdAt; use whichever is set
+const saleEffectiveDate = (sale) => sale.saleDate || sale.createdAt || new Date();
 
-    const filingType =
-      turnover > 50000000
-        ? "Monthly Filing Required"
-        : "Quarterly Filing Eligible (QRMP)";
-
-    res.json({
-      financialYearTurnover: turnover,
-      filingType,
-    });
-
-  } catch (error) {
-    res.status(500).json({ message: "Server error" });
+const getDateRange = (type, from, to) => {
+  const now = new Date();
+  switch (type) {
+    case "daily":
+      return { start: new Date(now.getFullYear(), now.getMonth(), now.getDate()), end: new Date() };
+    case "weekly": {
+      const s = new Date(); s.setDate(now.getDate() - now.getDay()); s.setHours(0,0,0,0);
+      return { start: s, end: new Date() };
+    }
+    case "monthly":
+      return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: new Date() };
+    case "quarterly": {
+      const q = Math.floor(now.getMonth() / 3);
+      return { start: new Date(now.getFullYear(), q * 3, 1), end: new Date() };
+    }
+    case "yearly":
+      return { start: new Date(now.getFullYear(), 0, 1), end: new Date() };
+    case "custom":
+      return { start: new Date(from), end: new Date(to) };
+    default:
+      return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: new Date() };
   }
 };
 
-/*
-=========================================
-GST Summary Report
-=========================================
-*/
-export const getGSTSummary = async (req, res) => {
-  try {
-    const { from, to } = req.query;
+const saleDateFilter = (start, end) => ({
+  OR: [
+    { saleDate:  { gte: start, lte: end } },
+    { createdAt: { gte: start, lte: end } },
+  ],
+});
 
-    const startDate = new Date(from);
-    const endDate = new Date(to);
-
-    const items = await prisma.saleItem.findMany({
-      where: {
-        sale: {
-          saleDate: {
-            gte: startDate,
-            lte: endDate,
-          },
-        },
-      },
-    });
-
-    let totalTaxable = 0;
-    let totalGST = 0;
-
-    items.forEach(item => {
-      totalTaxable += item.price * item.quantity;
-      totalGST += item.gstAmount;
-    });
-
-    res.json({
-      from,
-      to,
-      totalTaxable,
-      totalGST,
-    });
-
-  } catch (error) {
-    res.status(500).json({ message: "Server error" });
-  }
-};
-
+/* ─── SALES REPORT ─── */
 export const getSalesReport = async (req, res) => {
   try {
-    const { type, from, to } = req.query;
+    const { type = "monthly", from, to } = req.query;
+    const branchId = req.branchId;
+    const { start, end } = getDateRange(type, from, to);
 
-    let startDate, endDate;
+    const [sales, returns] = await Promise.all([
+      prisma.sale.findMany({
+        where: { branchId, ...saleDateFilter(start, end) },
+        include: { items: true, payments: true },
+        orderBy: { createdAt: "asc" },
+      }),
+      // ✅ Return model has NO createdAt — only returnDate
+      prisma.return.findMany({
+        where: { sale: { branchId }, returnDate: { gte: start, lte: end } },
+      }).catch(() => []),
+    ]);
 
-    const now = new Date();
+    const totalReturnAmount = returns.reduce((s, r) => s + (r.refundAmount || 0), 0);
+    const totalRevenue      = sales.reduce((s, sale) => s + sale.totalAmount, 0);
+    const netRevenue        = round2(totalRevenue - totalReturnAmount);
+    const totalSales        = sales.length;
+    const avgSaleValue      = totalSales > 0 ? totalRevenue / totalSales : 0;
+    const totalGST          = sales.reduce((s, sale) =>
+      s + sale.items.reduce((ss, i) => ss + (i.gstAmount || 0), 0), 0);
 
-    switch (type) {
-      case "daily":
-        startDate = new Date(now.setHours(0, 0, 0, 0));
-        endDate = new Date();
-        break;
+    // ✅ FIX: safe date — won't crash on null saleDate
+    const dailyMap = {};
+    for (const sale of sales) {
+      const d   = saleEffectiveDate(sale);
+      const day = d.toISOString().split("T")[0];
+      if (!dailyMap[day]) dailyMap[day] = { date: day, revenue: 0, count: 0 };
+      dailyMap[day].revenue += sale.totalAmount;
+      dailyMap[day].count   += 1;
+    }
+    const daily = Object.values(dailyMap).sort((a, b) => a.date.localeCompare(b.date));
 
-      case "weekly":
-        const firstDayOfWeek = new Date();
-        firstDayOfWeek.setDate(now.getDate() - now.getDay());
-        firstDayOfWeek.setHours(0, 0, 0, 0);
-        startDate = firstDayOfWeek;
-        endDate = new Date();
-        break;
-
-      case "monthly":
-        startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-        endDate = new Date();
-        break;
-
-      case "quarterly":
-        const quarter = Math.floor(now.getMonth() / 3);
-        startDate = new Date(now.getFullYear(), quarter * 3, 1);
-        endDate = new Date();
-        break;
-
-      case "yearly":
-        startDate = new Date(now.getFullYear(), 0, 1);
-        endDate = new Date();
-        break;
-
-      case "custom":
-        if (!from || !to) {
-          return res.status(400).json({
-            message: "Provide from and to dates",
-          });
-        }
-        startDate = new Date(from);
-        endDate = new Date(to);
-        break;
-
-      default:
-        return res.status(400).json({
-          message: "Invalid report type",
-        });
+    const paymentBreakdown = {};
+    for (const sale of sales) {
+      for (const p of (sale.payments || [])) {
+        paymentBreakdown[p.method] = (paymentBreakdown[p.method] || 0) + p.amount;
+      }
     }
 
-    const sales = await prisma.sale.findMany({
-      where: {
-        saleDate: {
-          gte: startDate,
-          lte: endDate,
-        },
+    return res.json({
+      from: start, to: end, type,
+      summary: {
+        totalSales,
+        totalRevenue:      round2(totalRevenue),
+        totalReturnAmount: round2(totalReturnAmount),
+        netRevenue,
+        avgSaleValue:      round2(avgSaleValue),
+        totalGST:          round2(totalGST),
+        returns:           returns.length,
       },
-      include: {
-        items: true,
-      },
+      daily,
+      paymentBreakdown,
+      sales: sales.map(s => ({
+        invoiceNo: s.invoiceNo,
+        date:      saleEffectiveDate(s),
+        customer:  s.customerName,
+        total:     s.totalAmount,
+        itemCount: s.items.length,
+      })),
     });
-
-    const totalRevenue = sales.reduce(
-      (sum, sale) => sum + sale.totalAmount,
-      0
-    );
-
-    const totalInvoices = sales.length;
-
-    const totalItemsSold = sales.reduce(
-      (sum, sale) =>
-        sum +
-        sale.items.reduce(
-          (itemSum, item) => itemSum + item.quantity,
-          0
-        ),
-      0
-    );
-
-    res.json({
-      type,
-      from: startDate,
-      to: endDate,
-      totalRevenue,
-      totalInvoices,
-      totalItemsSold,
-      sales,
-    });
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
+  } catch (err) {
+    console.error("getSalesReport:", err);
+    return res.status(500).json({ message: "Report generation failed" });
   }
 };
+
+/* ─── PROFIT REPORT ─── */
 export const getProfitReport = async (req, res) => {
   try {
-    const { from, to } = req.query;
+    const { type = "monthly", from, to } = req.query;
+    const branchId = req.branchId;
+    const { start, end } = getDateRange(type, from, to);
 
-    if (!from || !to) {
-      return res.status(400).json({
-        message: "Provide from and to dates",
-      });
-    }
-
-    const startDate = new Date(from);
-    const endDate = new Date(to);
-
-    const sales = await prisma.sale.findMany({
-      where: {
-        saleDate: {
-          gte: startDate,
-          lte: endDate,
+    const [sales, expenses, returns] = await Promise.all([
+      prisma.sale.findMany({
+        where: { branchId, ...saleDateFilter(start, end) },
+        include: { items: { include: { variant: true } } },
+      }),
+      prisma.expense.findMany({
+        where: {
+          branchId,
+          OR: [
+            { expenseDate: { gte: start, lte: end } },
+            { createdAt:   { gte: start, lte: end } },
+          ],
         },
-      },
-      include: {
-        items: {
-          include: {
-            variant: true,
-          },
-        },
-      },
-    });
+      }),
+      prisma.return.findMany({
+        where: { sale: { branchId }, returnDate: { gte: start, lte: end } },
+      }).catch(() => []),
+    ]);
 
-    let totalRevenue = 0;
-    let totalCost = 0;
-    let totalProfit = 0;
-
+    let totalRevenue = 0, totalCost = 0, totalGST = 0;
     for (const sale of sales) {
       for (const item of sale.items) {
-        const revenue = item.finalAmount;
-        const cost = item.variant.costPrice * item.quantity;
-        const profit = revenue - cost;
-
-        totalRevenue += revenue;
-        totalCost += cost;
-        totalProfit += profit;
+        totalRevenue += item.finalAmount;
+        totalCost    += (item.variant?.costPrice || 0) * item.quantity;
+        totalGST     += item.gstAmount || 0;
       }
     }
 
-    res.json({
-      from,
-      to,
-      totalRevenue,
-      totalCost,
-      totalProfit,
-      profitMargin:
-        totalRevenue > 0
-          ? ((totalProfit / totalRevenue) * 100).toFixed(2)
-          : 0,
-    });
+    const totalReturns  = returns.reduce((s, r) => s + (r.refundAmount || 0), 0);
+    const netRevenue    = round2(totalRevenue - totalReturns);
+    const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+    const grossProfit   = netRevenue - totalCost;
+    const netProfit     = grossProfit - totalExpenses;
+    const margin        = netRevenue > 0 ? ((netProfit / netRevenue) * 100).toFixed(2) : 0;
 
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
+    return res.json({
+      from: start, to: end, type,
+      summary: {
+        revenue:      round2(totalRevenue),
+        returns:      round2(totalReturns),
+        netRevenue,
+        cogs:         round2(totalCost),
+        grossProfit:  round2(grossProfit),
+        expenses:     round2(totalExpenses),
+        netProfit:    round2(netProfit),
+        margin:       parseFloat(margin),
+        totalGST:     round2(totalGST),
+      },
+      expenseBreakdown: expenses.reduce((acc, e) => {
+        acc[e.category] = (acc[e.category] || 0) + e.amount;
+        return acc;
+      }, {}),
+    });
+  } catch (err) {
+    console.error("getProfitReport:", err);
+    return res.status(500).json({ message: "Report generation failed" });
   }
 };
+
+/* ─── PRODUCT ANALYTICS ─── */
 export const getSalesAnalytics = async (req, res) => {
   try {
-    const { from, to } = req.query;
-
-    if (!from || !to) {
-      return res.status(400).json({
-        message: "Provide from and to dates",
-      });
-    }
-
-    const startDate = new Date(from);
-    const endDate = new Date(to);
+    const { type = "monthly", from, to } = req.query;
+    const branchId = req.branchId;
+    const { start, end } = getDateRange(type, from, to);
 
     const sales = await prisma.sale.findMany({
-      where: {
-        saleDate: {
-          gte: startDate,
-          lte: endDate,
-        },
-      },
+      where: { branchId, ...saleDateFilter(start, end) },
       include: {
         items: {
           include: {
-            variant: {
-              include: {
-                product: {
-                  include: {
-                    category: true,
-                  },
-                },
-              },
-            },
+            variant: { include: { product: { include: { brand: true, category: true } } } },
           },
         },
       },
     });
 
-    const productMap = {};
+    const productMap  = {};
     const categoryMap = {};
+    const brandMap    = {};
 
     for (const sale of sales) {
       for (const item of sale.items) {
-
-        const productName = item.variant.product.name;
-        const categoryName = item.variant.product.category.name;
-
-        const revenue = item.finalAmount;
-        const cost = item.variant.costPrice * item.quantity;
-        const profit = revenue - cost;
-
-        // PRODUCT LEVEL
-        if (!productMap[productName]) {
-          productMap[productName] = {
-            quantity: 0,
-            revenue: 0,
-            profit: 0,
-          };
+        const product  = item.variant?.product;
+        const brand    = product?.brand;
+        const category = product?.category;
+        if (product) {
+          if (!productMap[product.id]) productMap[product.id] = { name: product.name, qty: 0, revenue: 0 };
+          productMap[product.id].qty     += item.quantity;
+          productMap[product.id].revenue += item.finalAmount;
         }
-
-        productMap[productName].quantity += item.quantity;
-        productMap[productName].revenue += revenue;
-        productMap[productName].profit += profit;
-
-        // CATEGORY LEVEL
-        if (!categoryMap[categoryName]) {
-          categoryMap[categoryName] = {
-            quantity: 0,
-            revenue: 0,
-            profit: 0,
-          };
+        if (brand) {
+          if (!brandMap[brand.id]) brandMap[brand.id] = { name: brand.name, qty: 0, revenue: 0 };
+          brandMap[brand.id].qty     += item.quantity;
+          brandMap[brand.id].revenue += item.finalAmount;
         }
-
-        categoryMap[categoryName].quantity += item.quantity;
-        categoryMap[categoryName].revenue += revenue;
-        categoryMap[categoryName].profit += profit;
+        if (category) {
+          if (!categoryMap[category.id]) categoryMap[category.id] = { name: category.name, qty: 0, revenue: 0 };
+          categoryMap[category.id].qty     += item.quantity;
+          categoryMap[category.id].revenue += item.finalAmount;
+        }
       }
     }
 
-    // Convert to array
-    const productReport = Object.entries(productMap)
-      .map(([name, data]) => ({ name, ...data }))
-      .sort((a, b) => b.quantity - a.quantity);
-
-    const categoryReport = Object.entries(categoryMap)
-      .map(([name, data]) => ({ name, ...data }))
-      .sort((a, b) => b.quantity - a.quantity);
-
-    // Slow moving (sold <= 2 items)
-    const slowMoving = productReport.filter(p => p.quantity <= 2);
-
-    res.json({
-      from,
-      to,
-      productReport,
-      categoryReport,
-      topSellingProducts: productReport.slice(0, 5),
-      slowMovingProducts: slowMoving,
+    return res.json({
+      from: start, to: end, type,
+      summary: {
+        totalProducts: Object.keys(productMap).length,
+        totalRevenue:  round2(Object.values(productMap).reduce((s, p) => s + p.revenue, 0)),
+      },
+      topSellingProducts: Object.values(productMap).sort((a, b) => b.qty - a.qty).slice(0, 10),
+      topBrands:          Object.values(brandMap).sort((a, b) => b.revenue - a.revenue).slice(0, 10),
+      categoryReport:     Object.values(categoryMap).sort((a, b) => b.revenue - a.revenue),
     });
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
+  } catch (err) {
+    console.error("getSalesAnalytics:", err);
+    return res.status(500).json({ message: "Report generation failed" });
   }
 };
+
+/* ─── DEAD STOCK ─── */
 export const getDeadStockReport = async (req, res) => {
   try {
     const { days = 30 } = req.query;
+    const branchId = req.branchId;
+    const cutoff   = new Date();
+    cutoff.setDate(cutoff.getDate() - parseInt(days));
 
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - parseInt(days));
-
-    // Variants sold recently
-    const recentSales = await prisma.saleItem.findMany({
+    const recentSaleItems = await prisma.saleItem.findMany({
       where: {
         sale: {
-          saleDate: {
-            gte: cutoffDate,
-          },
+          branchId,
+          OR: [
+            { saleDate:  { gte: cutoff } },
+            { createdAt: { gte: cutoff } },
+          ],
         },
       },
       select: { variantId: true },
     });
+    const recentVariantIds = new Set(recentSaleItems.map(i => i.variantId));
 
-    const soldVariantIds = recentSales.map(s => s.variantId);
-
-    // Variants with stock but not sold recently 
-	// Update Dead Stock Report Branch wise
-    const deadStock = prisma.branchStock.findMany({
-		  where: {
-		  	branchId,
-		  	stockQty: { gt: 0 },
-		  },
-		  include: {
-		  	variant: {
-		  	include: {
-		  		product: true,
-		  	},
-		  	},
-		  },
-		  });
-
-    res.json({
-      days,
-      deadStock,
+    const allStock = await prisma.branchStock.findMany({
+      where: { branchId, stockQty: { gt: 0 } },
+      include: {
+        variant: { include: { product: { include: { brand: true, category: true } } } },
+      },
     });
 
-  } catch (error) {
-    res.status(500).json({ message: "Server error" });
+    const deadStock = allStock
+      .filter(s => !recentVariantIds.has(s.variantId))
+      .map(s => ({
+        variantId:  s.variantId,
+        barcode:    s.variant.barcode,
+        product:    s.variant.product?.name,
+        brand:      s.variant.product?.brand?.name,
+        size:       s.variant.size,
+        color:      s.variant.color,
+        stockQty:   s.stockQty,
+        costPrice:  s.variant.costPrice,
+        stockValue: round2(s.stockQty * s.variant.costPrice),
+      }))
+      .sort((a, b) => b.stockValue - a.stockValue);
+
+    return res.json({
+      days: parseInt(days),
+      deadStock,
+      summary: {
+        count:      deadStock.length,
+        totalValue: round2(deadStock.reduce((s, i) => s + i.stockValue, 0)),
+      },
+    });
+  } catch (err) {
+    console.error("getDeadStockReport:", err);
+    return res.status(500).json({ message: "Dead stock report failed" });
+  }
+};
+
+/* ─── GST FILING ELIGIBILITY ─── */
+// ✅ RESTORED: was accidentally removed in previous fix version
+export const getGSTFilingEligibility = async (req, res) => {
+  try {
+    const branchId    = req.branchId;
+    const startOfYear = new Date(new Date().getFullYear(), 0, 1);
+    const agg         = await prisma.sale.aggregate({
+      _sum:  { totalAmount: true },
+      where: {
+        branchId,
+        OR: [
+          { saleDate:  { gte: startOfYear } },
+          { createdAt: { gte: startOfYear } },
+        ],
+      },
+    });
+    const turnover = agg._sum.totalAmount || 0;
+    return res.json({
+      financialYearTurnover: round2(turnover),
+      filingType:
+        turnover > 50000000
+          ? "Monthly Filing Required (GSTR-1 + GSTR-3B)"
+          : "Quarterly Filing Eligible (QRMP Scheme)",
+    });
+  } catch (err) {
+    console.error("getGSTFilingEligibility:", err);
+    return res.status(500).json({ message: "Server error" });
+  }
+};
+
+/* ─── GST SUMMARY ─── */
+export const getGSTSummary = async (req, res) => {
+  try {
+    const { type = "monthly", from, to } = req.query;
+    const branchId = req.branchId;
+    const { start, end } = getDateRange(type, from, to);
+
+    const sales = await prisma.sale.findMany({
+      where: { branchId, ...saleDateFilter(start, end) },
+      include: { items: true },
+    });
+
+    // ✅ Return model has NO createdAt — only returnDate
+    const returns = await prisma.return.findMany({
+      where: { sale: { branchId }, returnDate: { gte: start, lte: end } },
+      include: { items: { include: { saleItem: true } } },
+    }).catch(() => []);
+
+    let outputCGST = 0, outputSGST = 0, outputIGST = 0, taxableRevenue = 0;
+    for (const sale of sales) {
+      const intraState = !sale.state || sale.state.toLowerCase() === "tamil nadu";
+      for (const item of sale.items) {
+        const gst = item.gstAmount || 0;
+        if (intraState) { outputCGST += gst / 2; outputSGST += gst / 2; }
+        else              outputIGST += gst;
+        taxableRevenue += (item.finalAmount - gst);
+      }
+    }
+
+    let returnGST = 0;
+    for (const ret of returns) {
+      for (const ri of ret.items) {
+        if (!ri.saleItem) continue;
+        returnGST += (ri.saleItem.gstAmount / ri.saleItem.quantity) * ri.quantity;
+      }
+    }
+
+    return res.json({
+      from: start, to: end, type,
+      summary: {
+        taxableRevenue:  round2(taxableRevenue),
+        outputCGST:      round2(outputCGST),
+        outputSGST:      round2(outputSGST),
+        outputIGST:      round2(outputIGST),
+        totalOutputGST:  round2(outputCGST + outputSGST + outputIGST),
+        returnGST:       round2(returnGST),
+        netGSTPayable:   round2(outputCGST + outputSGST + outputIGST - returnGST),
+      },
+    });
+  } catch (err) {
+    console.error("getGSTSummary:", err);
+    return res.status(500).json({ message: "GST summary failed" });
   }
 };

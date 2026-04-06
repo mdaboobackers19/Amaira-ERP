@@ -25,6 +25,7 @@ import invoiceRoutes from "./routes/invoice.routes.js";
 import offerRoutes from "./routes/offer.routes.js";
 import reportRoutes from "./routes/report.routes.js";
 
+import gstRulesRoutes from "./routes/gstRules.routes.js";
 import gstRoutes from "./routes/gst.routes.js";
 import gstExportRoutes from "./routes/gstExport.routes.js";
 import itcRoutes from "./routes/itc.routes.js";
@@ -56,7 +57,10 @@ const PORT = process.env.PORT || 5000;
 
 /* ================= CORE MIDDLEWARE ================= */
 
-app.use(cors({ origin: true, credentials: true }));
+app.use(cors({
+  origin: process.env.ALLOWED_ORIGIN || 'http://localhost:3000',
+  credentials: true
+}));
 app.use(express.json());
 
 app.use(session({
@@ -97,6 +101,7 @@ app.use("/api/invoice", invoiceRoutes);
 app.use("/api/offers", offerRoutes);
 app.use("/api/reports", reportRoutes);
 
+app.use("/api/gst", gstRulesRoutes);
 app.use("/api/gst", gstRoutes);
 app.use("/api/gst", gstExportRoutes);
 app.use("/api/gst", itcRoutes);
@@ -133,6 +138,6 @@ const server = http.createServer(app);
 
 initSocket(server);   // ✅ MUST be before listen
 
-server.listen(PORT, () => {
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
 });

@@ -1,5 +1,5 @@
 import express from "express";
-import { authenticate } from "../middleware/auth.middleware.js";
+import { authenticate, authorize } from "../middleware/auth.middleware.js";
 import { attachBranch } from "../middleware/branch.middleware.js";
 import { autoPermission } from "../middleware/permission.middleware.js";
 
@@ -15,4 +15,11 @@ router.use(authenticate, attachBranch, autoPermission);
 router.post("/create", createSale);
 router.get("/list", getSales);
 
+
+//router.post("/create", authorize("OWNER", "CASHIER"), createSale);
+//router.get( "/list",   authorize("OWNER", "CASHIER"), getSales);
+
 export default router;
+
+
+

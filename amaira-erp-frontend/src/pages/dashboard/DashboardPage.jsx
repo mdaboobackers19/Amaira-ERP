@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { RefreshCw, ShoppingCart, TrendingUp, Package, ArrowLeftRight } from 'lucide-react'
 
+
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active || !payload?.length) return null
   return (
@@ -46,6 +47,19 @@ export default function DashboardPage() {
   const [sales,   setSales]   = useState([])
   const [pending, setPending] = useState([])
   const [loading, setLoading] = useState(true)
+  const employeeDisplay = (() => {
+	if (!user) return '—'
+	
+	const name = user.firstName
+	
+	const empId = user.employeeId
+	
+	if (name && empId) return `${name} (${empId})`
+	if (name) return name
+	if (empId) return empId
+	
+	return '—'
+})()
 
   const h = new Date().getHours()
   const greeting = h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : 'Evening'
@@ -174,10 +188,10 @@ export default function DashboardPage() {
             <div className="card-header"><h3 className="text-on-surface font-medium text-sm">Branch Info</h3></div>
             <div className="p-4 space-y-3">
               {[
-                { label: 'Branch',     value: activeBranch?.name      || '—' },
+                { label: 'Branch',     value: activeBranch?.name       || '—' },
                 { label: 'Permission', value: activeBranch?.permission || '—' },
                 { label: 'Role',       value: user?.role               || '—' },
-                { label: 'Employee',   value: user?.employeeId         || '—' },
+                { label: 'Employee',   value: employeeDisplay          || '—' },
               ].map(({ label, value }) => (
                 <div key={label} className="flex items-center justify-between">
                   <span className="text-outline text-xs">{label}</span>
