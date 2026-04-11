@@ -10,6 +10,8 @@
 
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { stockApi, variantApi } from '../../services/api'
+import { useApiCache, invalidateCache } from '../../hooks/useApiCache'
+import { SkeletonTable } from '../../components/ui/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
@@ -85,14 +87,17 @@ export default function StockPage() {
     return calcGST(selectedVariant.sellingPrice || 0, Number(form.quantity))
   }, [selectedVariant, form.quantity])
 
-  // ✅ FIX: Load variants once on mount, not on every tab switch
+  // ✅ CACHED: shared variants cache — same data as ProductsPage
+  const { data: rawVariantsCache, loading: varCacheLoading } =
+    useApiCache('variants', () => variantApi.getAll().then(r => r?.data || []), { ttl: 5 * 60_000 })
+
+  // Merge with local state for backward compat
   useEffect(() => {
-    setVarLoading(true)
-    variantApi.getAll()
-      .then(r => setVariants(r.data || []))
-      .catch(() => toast.error('Failed to load variants'))
-      .finally(() => setVarLoading(false))
-  }, [])
+    if (rawVariantsCache) {
+      setVariants(Array.isArray(rawVariantsCache) ? rawVariantsCache : [])
+      setVarLoading(false)
+    }
+  }, [rawVariantsCache])
 
   const fetchData = useCallback(async () => {
     setLoading(true)

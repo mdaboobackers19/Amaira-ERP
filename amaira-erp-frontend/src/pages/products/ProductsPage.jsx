@@ -1,5 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { brandApi, categoryApi, productApi, variantApi } from '../../services/api'
+import { useApiCache, invalidateCache } from '../../hooks/useApiCache'
+import { useDebounce } from '../../hooks/useDebounce'
+import { SkeletonTable } from '../../components/ui/Skeleton'
 import toast from 'react-hot-toast'
 import Modal from '../../components/ui/Modal'
 
@@ -18,51 +21,43 @@ const getGSTRate = (price) => price > 2500 ? 18 : 5
 
 export default function ProductsPage() {
   const [tab,        setTab]        = useState('Brands')
-  const [brands,     setBrands]     = useState([])
-  const [categories, setCategories] = useState([])
-  const [products,   setProducts]   = useState([])
-  const [variants,   setVariants]   = useState([])
-  const [loading,    setLoading]    = useState(false)
-  const [modal,      setModal]      = useState(null)   // 'brand'|'category'|'product'|'variant'|'editBrand'|...
-  const [editTarget, setEditTarget] = useState(null)   // item being edited
-  const [selected,   setSelected]   = useState(new Set())  // multi-select IDs
-  const [globalQ,    setGlobalQ]    = useState('')     // global search
+  const [modal,      setModal]      = useState(null)
+  const [editTarget, setEditTarget] = useState(null)
+  const [selected,   setSelected]   = useState(new Set())
+  const [globalQ,    setGlobalQ]    = useState('')
   const [showHelp,   setShowHelp]   = useState(false)
 
-  // Load all reference data upfront
-  useEffect(() => {
-    brandApi.getAll().then(r => setBrands(r.data || [])).catch(() => {})
-    categoryApi.getAll().then(r => setCategories(r.data || [])).catch(() => {})
-  }, [])
+  const debouncedQ = useDebounce(globalQ, 150)
 
-  useEffect(() => {
-    fetchTabData()
-    setSelected(new Set())
-    setGlobalQ('')
-  }, [tab])
+  // ✅ CACHED — instant back-navigation, shared across pages
+  const { data: rawBrands,     loading: brandsLoading,     refresh: refreshBrands }     = useApiCache('brands',     () => brandApi.getAll().then(r => r?.data || []),     { ttl: 10 * 60_000 })
+  const { data: rawCategories, loading: categoriesLoading, refresh: refreshCategories } = useApiCache('categories', () => categoryApi.getAll().then(r => r?.data || []),  { ttl: 10 * 60_000 })
+  const { data: rawProducts,   loading: productsLoading,   refresh: refreshProducts }   = useApiCache('products',   () => productApi.getAll().then(r => r?.data || []),   { ttl: 5 * 60_000 })
+  const { data: rawVariants,   loading: variantsLoading,   refresh: refreshVariants }   = useApiCache('variants',   () => variantApi.getAll().then(r => r?.data || []),   { ttl: 5 * 60_000 })
 
-  const fetchTabData = useCallback(async () => {
-    setLoading(true)
-    try {
-      if (tab === 'Brands') {
-        const r = await brandApi.getAll(); setBrands(r.data || [])
-      } else if (tab === 'Categories') {
-        const r = await categoryApi.getAll(); setCategories(r.data || [])
-      } else if (tab === 'Products') {
-        const r = await productApi.getAll(); setProducts(r.data || [])
-      } else if (tab === 'Variants') {
-        const r = await variantApi.getAll(); setVariants(r.data || [])
-      }
-    } catch { toast.error('Failed to load data') }
-    finally { setLoading(false) }
-  }, [tab])
+  const brands     = useMemo(() => Array.isArray(rawBrands)     ? rawBrands     : [], [rawBrands])
+  const categories = useMemo(() => Array.isArray(rawCategories) ? rawCategories : [], [rawCategories])
+  const products   = useMemo(() => Array.isArray(rawProducts)   ? rawProducts   : [], [rawProducts])
+  const variants   = useMemo(() => Array.isArray(rawVariants)   ? rawVariants   : [], [rawVariants])
 
-  // ── Global search filter ─────────────────────────────────
-  const filterRows = (rows) => {
-    if (!globalQ.trim()) return rows
-    const q = globalQ.toLowerCase()
+  const loading = tab === 'Brands'     ? (brandsLoading     && brands.length     === 0)
+               : tab === 'Categories'  ? (categoriesLoading && categories.length === 0)
+               : tab === 'Products'    ? (productsLoading   && products.length   === 0)
+               : (variantsLoading && variants.length === 0)
+
+  const fetchTabData = useCallback(() => {
+    if (tab === 'Brands')     { invalidateCache('brands');     refreshBrands() }
+    if (tab === 'Categories') { invalidateCache('categories'); refreshCategories() }
+    if (tab === 'Products')   { invalidateCache('products');   refreshProducts() }
+    if (tab === 'Variants')   { invalidateCache('variants');   refreshVariants() }
+  }, [tab, refreshBrands, refreshCategories, refreshProducts, refreshVariants])
+
+  // ── Global search filter (debounced) ────────────────────
+  const filterRows = useCallback((rows) => {
+    if (!debouncedQ.trim()) return rows
+    const q = debouncedQ.toLowerCase()
     return rows.filter(row => JSON.stringify(row).toLowerCase().includes(q))
-  }
+  }, [debouncedQ])
 
   // ── Selection helpers ────────────────────────────────────
   const currentRows = tab === 'Brands' ? brands
@@ -201,10 +196,9 @@ export default function ProductsPage() {
       {/* ── Table ─── */}
       <div className="glass-card overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center">
-            <div className="w-8 h-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-outline text-sm">Loading...</p>
-          </div>
+          <table className="table"><SkeletonTable cols={5} rows={8} /></table>
+        ) : (false) ? (
+          <div style={{display:'none'}} />
         ) : filteredRows.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <span className="material-symbols-outlined text-5xl text-outline/30 block">inventory_2</span>

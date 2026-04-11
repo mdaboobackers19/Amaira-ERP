@@ -1,106 +1,121 @@
-// ✅ FIXED: ManagerSearch.jsx (standalone reusable component)
-// Root causes of suggestion not clearing:
-//   1. NO ESC key handler — typing ESC did nothing
-//   2. useEffect for outside click only used 'mousedown', missed touch events
-//   3. Results stayed visible after input blur (tabbing away)
-//   4. No debounce — rapid typing caused stale results
+// components/ui/ManagerSearch.jsx
 //
-// Fix: useEscapeKey + useOutsideClick hooks + 200ms debounce + blur handler
+// BUGS FIXED vs original:
+//   BUG-1  Dropdown rendered as `absolute` child of a `relative` wrapper.
+//          When ManagerSearch is placed inside a modal (z-[200]) the dropdown
+//          sits at z-50, making it render BEHIND the modal backdrop.
+//          FIX: Switch to DropdownPortal — renders into document.body at z-[400],
+//          above every modal and drawer in the app.
+//
+//   BUG-2  The outer container div (`class="relative"`) has no overflow concern
+//          for the portal, but the old absolute dropdown WAS clipped by the modal
+//          panel's `overflow:hidden` or `max-h-[90vh] overflow-hidden`.
+//          FIX: Portal escapes all ancestor overflow constraints.
+//
+//   BUG-3  keyboard navigation was missing (ArrowUp/Down/Enter).
+//          FIX: SuggestionList component from DropdownPortal handles keyboard nav.
+//
+// Preserved from previous fix:
+//   ✓ useEscapeKey hook
+//   ✓ useOutsideClick hook (now inside DropdownPortal)
+//   ✓ 200 ms debounce
+//   ✓ 3-char minimum
+//   ✓ clear button
+//   ✓ touch event support (inside DropdownPortal)
 
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useEscapeKey } from '../../hooks/useEscapeKey'
-import { useOutsideClick } from '../../hooks/useOutsideClick'
+import { useDropdownPortal, SuggestionList } from './DropdownPortal'
 
 export default function ManagerSearch({
-  value,          // userId string | null
-  onChange,       // (userId | null) => void
-  allUsers,       // User[]
-  currentUserId,  // to exclude self from results
+  value,           // userId string | null
+  onChange,        // (userId | null) => void
+  allUsers,        // User[]
+  currentUserId,   // exclude self from results
   placeholder,
   disabled,
 }) {
   const [query,   setQuery]   = useState('')
-  const [open,    setOpen]    = useState(false)
   const [results, setResults] = useState([])
   const debounceRef = useRef(null)
 
-  // ── Sync display value when controlled value changes ──────
+  const {
+    triggerRef,
+    DropdownPortal,
+    isOpen,
+    open: openDrop,
+    close: closeDrop,
+  } = useDropdownPortal('bottom')
+
+  // ── Sync display value when controlled value changes ────────
   useEffect(() => {
-    if (value) {
+    if (value && Array.isArray(allUsers)) {
       const u = allUsers.find(u => u.id === value)
       if (u) setQuery(`${u.firstName} ${u.lastName || ''}`.trim())
-    } else {
+    } else if (!value) {
       setQuery('')
     }
   }, [value, allUsers])
 
-  // ── Search with 200ms debounce ────────────────────────────
+  // ── Debounced search (200 ms) ───────────────────────────────
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
 
     if (query.length >= 3) {
       debounceRef.current = setTimeout(() => {
         const q     = query.toLowerCase()
-        const found = (allUsers || []).filter(u =>
-          u.id !== currentUserId &&
-          (
-            u.firstName?.toLowerCase().includes(q) ||
-            u.lastName?.toLowerCase().includes(q)  ||
-            u.email?.toLowerCase().includes(q)      ||
-            u.employeeId?.toLowerCase().includes(q)
+        const found = (allUsers || [])
+          .filter(u =>
+            u.id !== currentUserId && (
+              u.firstName?.toLowerCase().includes(q) ||
+              u.lastName?.toLowerCase().includes(q)  ||
+              u.email?.toLowerCase().includes(q)     ||
+              u.employeeId?.toLowerCase().includes(q)
+            )
           )
-        ).slice(0, 8)
+          .slice(0, 8)
         setResults(found)
-        setOpen(found.length > 0)
+        if (found.length > 0) openDrop()
+        else closeDrop()
       }, 200)
     } else {
       setResults([])
-      setOpen(false)
+      closeDrop()
     }
 
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current) }
-  }, [query, allUsers, currentUserId])
+  }, [query, allUsers, currentUserId, openDrop, closeDrop])
 
-  // ── ESC closes suggestion list ────────────────────────────
-  // ✅ FIX: was missing entirely
-  useEscapeKey(useCallback(() => {
-    if (open) setOpen(false)
-  }, [open]), open)
-
-  // ── Outside click / touch closes suggestion list ──────────
-  const containerRef = useOutsideClick(useCallback(() => setOpen(false), []))
-
-  const select = (u) => {
+  // ── Handlers ────────────────────────────────────────────────
+  const select = useCallback((u) => {
     onChange(u.id)
     setQuery(`${u.firstName} ${u.lastName || ''}`.trim())
-    setOpen(false)
+    closeDrop()
     setResults([])
-  }
+  }, [onChange, closeDrop])
 
-  const clear = () => {
+  const clear = useCallback(() => {
     onChange(null)
     setQuery('')
     setResults([])
-    setOpen(false)
-  }
+    closeDrop()
+  }, [onChange, closeDrop])
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      setOpen(false)
-    }
-    if (e.key === 'Tab') setOpen(false)
+    if (e.key === 'Escape') { e.preventDefault(); closeDrop() }
+    if (e.key === 'Tab')    { closeDrop() }
   }
 
+  // ── Render ──────────────────────────────────────────────────
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={triggerRef}>
+      {/* Input */}
       <div className="relative">
         <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-sm">
           manage_accounts
         </span>
         <input
           className="input-field pl-9 pr-8"
-          placeholder={placeholder || "Type 3+ chars to search manager..."}
+          placeholder={placeholder || 'Type 3+ chars to search manager…'}
           value={query}
           disabled={disabled}
           autoComplete="off"
@@ -109,10 +124,9 @@ export default function ManagerSearch({
             setQuery(v)
             if (!v) clear()
           }}
-          onFocus={() => results.length > 0 && setOpen(true)}
+          onFocus={() => results.length > 0 && openDrop()}
           onKeyDown={handleKeyDown}
         />
-        {/* Clear button — only when a value is selected */}
         {value && (
           <button
             type="button"
@@ -125,46 +139,49 @@ export default function ManagerSearch({
         )}
       </div>
 
-      {/* Character count hint */}
+      {/* Char count hint */}
       {query.length > 0 && query.length < 3 && (
         <p className="text-outline text-[10px] mt-0.5 pl-1">
           {3 - query.length} more char{3 - query.length !== 1 ? 's' : ''} to search…
         </p>
       )}
 
-      {/* Suggestions dropdown */}
-      {open && results.length > 0 && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-50 glass-card shadow-glass overflow-hidden animate-slide-up">
-          {/* ESC hint */}
-          <div className="px-3 py-1.5 border-b border-outline-variant/10 flex items-center justify-between">
-            <p className="text-outline text-[10px]">{results.length} result{results.length !== 1 ? 's' : ''}</p>
-            <p className="text-outline text-[10px]">ESC to close</p>
-          </div>
-          <div className="max-h-52 overflow-y-auto divide-y divide-outline-variant/8">
-            {results.map(u => (
-              <button
-                key={u.id}
-                type="button"
-                onClick={() => select(u)}
-                className="w-full text-left flex items-center gap-3 px-3 py-2.5 hover:bg-white/5 transition-colors cursor-pointer"
-              >
-                <div className="w-7 h-7 rounded-full bg-primary/15 border border-primary/20 flex items-center justify-center flex-shrink-0">
-                  <span className="text-primary text-[10px] font-bold">
-                    {(u.firstName?.[0] || '') + (u.lastName?.[0] || '')}
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-on-surface text-xs font-semibold">{u.firstName} {u.lastName}</p>
-                  <p className="text-outline text-[10px]">{u.email} · {u.employeeId}</p>
-                </div>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-surface-container text-outline border border-outline-variant/15">
-                  {u.role}
+      {/* Portal dropdown — renders into document.body at z-[400] */}
+      <DropdownPortal>
+        <SuggestionList
+          items={results}
+          onSelect={select}
+          keyExtractor={u => u.id}
+          maxHeight="13rem"
+          emptyLabel="No matching users"
+          header={
+            <div className="flex items-center justify-between">
+              <p className="text-outline text-[10px]">
+                {results.length} result{results.length !== 1 ? 's' : ''}
+              </p>
+              <p className="text-outline text-[10px]">↑↓ navigate · Enter select · ESC close</p>
+            </div>
+          }
+          renderItem={(u, focused) => (
+            <div className={`flex items-center gap-3 px-3 py-2.5 ${focused ? 'bg-white/8' : ''}`}>
+              <div className="w-7 h-7 rounded-full bg-primary/15 border border-primary/20 flex items-center justify-center flex-shrink-0">
+                <span className="text-primary text-[10px] font-bold">
+                  {(u.firstName?.[0] || '') + (u.lastName?.[0] || '')}
                 </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-on-surface text-xs font-semibold">
+                  {u.firstName} {u.lastName}
+                </p>
+                <p className="text-outline text-[10px]">{u.email} · {u.employeeId}</p>
+              </div>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-surface-container text-outline border border-outline-variant/15">
+                {u.role}
+              </span>
+            </div>
+          )}
+        />
+      </DropdownPortal>
     </div>
   )
 }

@@ -413,7 +413,9 @@ export default function NewSalePage() {
           </div>
         )}
 
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* FIX: overflow-hidden removed — it clipped the barcode product-search dropdown.
+            Left/right panels each manage their own overflow-y-auto scroll independently. */}
+        <div className="flex-1 flex min-h-0">
           {/* LEFT */}
           <div className="flex-1 flex flex-col gap-4 p-4 overflow-y-auto border-r border-outline-variant/12 min-w-0">
 

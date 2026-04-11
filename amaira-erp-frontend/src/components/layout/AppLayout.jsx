@@ -356,7 +356,7 @@ export default function AppLayout() {
                 </span>
               </button>
               {branchOpen && branches.length > 1 && (
-                <div className="absolute top-full left-0 right-0 mt-1 z-50 glass-card shadow-glass overflow-hidden">
+                <div className="absolute top-full left-0 right-0 mt-1 z-[110] glass-card shadow-glass overflow-hidden">
                   {branches.map(b => (
                     <button key={b.id} onClick={() => { setActiveBranch(b); setBranchOpen(false) }}
                       className={`w-full text-left px-3 py-2 text-xs hover:bg-surface-container transition-colors cursor-pointer

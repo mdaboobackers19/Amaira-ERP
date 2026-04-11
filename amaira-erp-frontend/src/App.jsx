@@ -1,21 +1,14 @@
-// ✅ FIXED: App.jsx
-//
-// ROOT CAUSE of "A component suspended while responding to synchronous input":
-//   React.lazy() + Suspense causes suspension when a lazy component hasn't loaded yet.
-//   Tab navigation in AppLayout uses synchronous state updates (NavLink clicks).
-//   React throws when a component suspends during a synchronous event handler.
-//
-// FIX: Remove React.lazy() entirely. Use direct static imports for all pages.
-//   - Eliminates the Suspense error completely
-//   - All other fixes preserved: back-button guard, cache headers, /catalog alias
+// ✅ FINAL: App.jsx
+// Adds errorElement on every route → no blank crash screen on any page error
 
 import { useEffect }     from 'react'
 import { createBrowserRouter, RouterProvider, Navigate } from 'react-router-dom'
 import { Toaster }       from 'react-hot-toast'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import AppLayout         from './components/layout/AppLayout'
+import { RouteErrorFallback } from './components/ErrorBoundary'
 
-// ✅ DIRECT IMPORTS — no React.lazy(), no Suspense, no suspension on navigation
+// Direct imports — no React.lazy, no Suspense suspension on tab clicks
 import LoginPage         from './pages/auth/LoginPage'
 import DashboardPage     from './pages/dashboard/DashboardPage'
 import SalesPage         from './pages/sales/SalesPage'
@@ -32,7 +25,6 @@ import UsersPage         from './pages/users/UsersPage'
 import AppConfigPage     from './pages/appconfig/AppConfigPage'
 import MyProfilePage     from './pages/profile/MyProfilePage'
 
-// ── Full-page loader ──────────────────────────────────────────────────────────
 function FullPageLoader() {
   return (
     <div className="min-h-screen bg-surface-dim flex items-center justify-center">
@@ -44,20 +36,14 @@ function FullPageLoader() {
   )
 }
 
-// ── Protected layout — guards all authenticated routes ────────────────────────
 function ProtectedLayout() {
   const { user, loading } = useAuth()
   const wasLoggedOut = sessionStorage.getItem('loggedOut') === '1'
 
-  // Prevent browser caching of protected pages
   useEffect(() => {
     const setMeta = (name, content) => {
       let el = document.querySelector(`meta[http-equiv="${name}"]`)
-      if (!el) {
-        el = document.createElement('meta')
-        el.setAttribute('http-equiv', name)
-        document.head.appendChild(el)
-      }
+      if (!el) { el = document.createElement('meta'); el.setAttribute('http-equiv', name); document.head.appendChild(el) }
       el.setAttribute('content', content)
     }
     setMeta('Cache-Control', 'no-cache, no-store, must-revalidate')
@@ -65,15 +51,12 @@ function ProtectedLayout() {
     setMeta('Expires',       '0')
   }, [])
 
-  if (loading)              return <FullPageLoader />
+  if (loading)               return <FullPageLoader />
   if (wasLoggedOut && !user) return <Navigate to="/login" replace />
-  if (!user)                return <Navigate to="/login" replace />
-
-  // No Suspense — all pages eagerly imported, zero suspension risk on clicks
+  if (!user)                 return <Navigate to="/login" replace />
   return <AppLayout />
 }
 
-// ── Public layout — redirects authenticated users away ────────────────────────
 function PublicLayout({ children }) {
   const { user, loading } = useAuth()
   if (loading) return <FullPageLoader />
@@ -82,38 +65,41 @@ function PublicLayout({ children }) {
   return <>{children}</>
 }
 
-// ── Router ────────────────────────────────────────────────────────────────────
+// Helper — every protected child route gets errorElement automatically
+const route = (path, element) => ({ path, element, errorElement: <RouteErrorFallback /> })
+
 const router = createBrowserRouter([
   {
-    path: '/login',
-    element: <PublicLayout><LoginPage /></PublicLayout>,
+    path:         '/login',
+    element:      <PublicLayout><LoginPage /></PublicLayout>,
+    errorElement: <RouteErrorFallback />,
   },
   {
-    path: '/',
-    element: <ProtectedLayout />,
+    path:         '/',
+    element:      <ProtectedLayout />,
+    errorElement: <RouteErrorFallback />,
     children: [
-      { index: true,        element: <Navigate to="/dashboard" replace /> },
-      { path: 'dashboard',  element: <DashboardPage /> },
-      { path: 'sales',      element: <SalesPage /> },
-      { path: 'sales/new',  element: <NewSalePage /> },
-      { path: 'products',   element: <ProductsPage /> },
-      { path: 'catalog',    element: <ProductsPage /> },   // alias — fixes /catalog 404
-      { path: 'stock',      element: <StockPage /> },
-      { path: 'transfers',  element: <TransfersPage /> },
-      { path: 'returns',    element: <ReturnPage /> },
-      { path: 'reports',    element: <ReportsPage /> },
-      { path: 'gst',        element: <GSTPage /> },
-      { path: 'expenses',   element: <ExpensesPage /> },
-      { path: 'offers',     element: <OffersPage /> },
-      { path: 'users',      element: <UsersPage /> },
-      { path: 'app-config', element: <AppConfigPage /> },
-      { path: 'my-profile', element: <MyProfilePage /> },
-      { path: '*',          element: <Navigate to="/dashboard" replace /> },
+      { index: true,                   element: <Navigate to="/dashboard" replace /> },
+      route('dashboard',  <DashboardPage />),
+      route('sales',      <SalesPage />),
+      route('sales/new',  <NewSalePage />),
+      route('products',   <ProductsPage />),
+      route('catalog',    <ProductsPage />),   // alias
+      route('stock',      <StockPage />),
+      route('transfers',  <TransfersPage />),
+      route('returns',    <ReturnPage />),
+      route('reports',    <ReportsPage />),
+      route('gst',        <GSTPage />),
+      route('expenses',   <ExpensesPage />),
+      route('offers',     <OffersPage />),
+      route('users',      <UsersPage />),
+      route('app-config', <AppConfigPage />),
+      route('my-profile', <MyProfilePage />),
+      { path: '*',                     element: <Navigate to="/dashboard" replace /> },
     ],
   },
 ])
 
-// ── App root ──────────────────────────────────────────────────────────────────
 export default function App() {
   return (
     <AuthProvider>
@@ -123,11 +109,9 @@ export default function App() {
         toastOptions={{
           duration: 3500,
           style: {
-            background: '#091328',
-            color:      '#dee5ff',
-            border:     '1px solid rgba(64,72,93,0.3)',
-            fontSize:   '13px',
-            fontFamily: 'Inter, sans-serif',
+            background: '#091328', color: '#dee5ff',
+            border: '1px solid rgba(64,72,93,0.3)',
+            fontSize: '13px', fontFamily: 'Inter, sans-serif',
           },
           success: { iconTheme: { primary: '#96f8ff', secondary: '#091328' } },
           error:   { iconTheme: { primary: '#ff716c', secondary: '#091328' } },

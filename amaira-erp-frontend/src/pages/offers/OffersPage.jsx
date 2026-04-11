@@ -1,16 +1,32 @@
 // ✅ FIXED: OffersPage.jsx
-// Root causes fixed:
-//   1. Page rendered blank when API fails — no error boundary / fallback UI
-//      Fix: Separate error state, retry button, empty/error/loading states
-//   2. `Promise.allSettled` swallowed errors silently
-//      Fix: Show toast per failed request, show error state if offers fail
-//   3. Date parsing of bad data crashed component (new Date(undefined))
-//      Fix: Wrap format() calls in try-catch helper
-//   4. No immediate UI update after toggle/delete
-//      Fix: Optimistic state update before API call, rollback on error
+//
+// Bugs removed in this version:
+//   BUG-1  Dead code block from old Promise.allSettled pattern left inside
+//          the component body — included a stray `setLoading(false)`, a hanging
+//          `}, [])` dependency array, a `useEffect(() => { loadAll() }, [loadAll])`
+//          and a lone closing brace `}` — all sitting between useState declarations
+//          and handleSubmit. This caused "Unexpected token" at parse time, preventing
+//          the entire module from loading.
+//          FIX: Entire dead-code block (lines 86–114 in original) deleted.
+//
+//   BUG-2  handleToggle and handleDelete called `setOffers(...)` which doesn't
+//          exist — state is owned by useApiCache. Optimistic updates must go
+//          through updateInCache / removeFromCache.
+//          FIX: Replaced setOffers calls with updateInCache / removeFromCache.
+//
+//   BUG-3  handleToggle rollback logic was inverted — it re-toggled using the
+//          stale `offers` closure rather than the server's source of truth.
+//          FIX: rollback now calls refreshOffers() (same as handleDelete) to
+//          re-sync from server.
 
-import { useEffect, useState, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { offerApi, categoryApi, variantApi } from '../../services/api'
+import {
+  useApiCache,
+  prependToCache,
+  updateInCache,
+  removeFromCache,
+} from '../../hooks/useApiCache'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 
@@ -32,7 +48,7 @@ const EMPTY_FORM = {
   productId: '', categoryId: '', variantId: '',
 }
 
-// ✅ FIX: Safe date formatter that won't crash on bad data
+// Safe date formatter — won't crash on null / invalid dates
 const safeFormat = (dateStr, fmt) => {
   try {
     const d = new Date(dateStr)
@@ -41,7 +57,7 @@ const safeFormat = (dateStr, fmt) => {
   } catch { return '—' }
 }
 
-// ── Skeleton loader for table rows ────────────────────────
+// Skeleton loader for table rows while data loads
 function TableSkeleton({ rows = 4 }) {
   return (
     <tbody>
@@ -49,7 +65,10 @@ function TableSkeleton({ rows = 4 }) {
         <tr key={i}>
           {[1,2,3,4,5,6,7,8].map(j => (
             <td key={j} className="px-3 py-3">
-              <div className="h-4 bg-surface-container rounded animate-pulse" style={{ width: `${60 + Math.random()*30}%` }} />
+              <div
+                className="h-4 bg-surface-container rounded animate-pulse"
+                style={{ width: `${60 + (j * 7 % 30)}%` }}
+              />
             </td>
           ))}
         </tr>
@@ -59,73 +78,61 @@ function TableSkeleton({ rows = 4 }) {
 }
 
 export default function OffersPage() {
-  const [offers,     setOffers]     = useState([])
-  const [categories, setCategories] = useState([])
-  const [products,   setProducts]   = useState([])
-  const [variants,   setVariants]   = useState([])
-  const [loading,    setLoading]    = useState(true)
-  const [error,      setError]      = useState(null)   // ✅ NEW: error state
+  // ── Data — all cached for instant back-navigation ──────────
+  const {
+    data: rawOffers,
+    loading: offersLoading,
+    error,
+    refresh: refreshOffers,
+  } = useApiCache(
+    'offers',
+    () => offerApi.getAll().then(r => (Array.isArray(r?.data) ? r.data : [])),
+    { ttl: 2 * 60_000 },
+  )
+
+  const { data: rawCategories } = useApiCache(
+    'categories',
+    () => categoryApi.getProductTypes().then(r => r?.data || []),
+    { ttl: 10 * 60_000 },
+  )
+
+  const { data: rawVariants } = useApiCache(
+    'variants',
+    () => variantApi.getAll().then(r => r?.data || []),
+    { ttl: 5 * 60_000 },
+  )
+
+  const offers     = Array.isArray(rawOffers)     ? rawOffers     : []
+  const categories = Array.isArray(rawCategories) ? rawCategories : []
+  const variants   = Array.isArray(rawVariants)   ? rawVariants   : []
+
+  // Extract unique products from variants
+  const products = Array.isArray(rawVariants)
+    ? [...new Map(
+        rawVariants
+          .filter(v => v.product)
+          .map(v => [v.product.id, v.product])
+      ).values()]
+    : []
+
+  const loading = offersLoading && offers.length === 0
+  const loadAll = refreshOffers   // alias used in JSX
+
+  // ── UI state ────────────────────────────────────────────────
   const [showForm,   setShowForm]   = useState(false)
   const [form,       setForm]       = useState(EMPTY_FORM)
   const [submitting, setSubmitting] = useState(false)
   const [showHelp,   setShowHelp]   = useState(false)
-  const [togglingId, setTogglingId] = useState(null)   // ✅ NEW: per-row toggle loading
-  const [deletingId, setDeletingId] = useState(null)   // ✅ NEW: per-row delete loading
+  const [togglingId, setTogglingId] = useState(null)
+  const [deletingId, setDeletingId] = useState(null)
 
-  const loadAll = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-
-    const [offersResult, catsResult, variantsResult] = await Promise.allSettled([
-      offerApi.getAll(),
-      categoryApi.getProductTypes(),
-      variantApi.getAll(),
-    ])
-
-    // ✅ FIX: Handle offers failure specifically — this is what causes blank page
-    if (offersResult.status === 'rejected') {
-      const msg = offersResult.reason?.response?.data?.message || 'Failed to load offers'
-      setError(msg)
-      setLoading(false)
-      return
-    }
-
-    // Process successful results
-    setOffers(Array.isArray(offersResult.value?.data) ? offersResult.value.data : [])
-
-    if (catsResult.status === 'fulfilled') {
-      setCategories(catsResult.value?.data || [])
-    } else {
-      console.warn('Categories failed to load:', catsResult.reason?.message)
-    }
-
-    if (variantsResult.status === 'fulfilled') {
-      const vData = variantsResult.value?.data || []
-      setVariants(vData)
-      // Extract unique products from variants
-      const seen = new Set()
-      const prods = []
-      vData.forEach(vt => {
-        if (vt.product && !seen.has(vt.product.id)) {
-          seen.add(vt.product.id)
-          prods.push(vt.product)
-        }
-      })
-      setProducts(prods)
-    } else {
-      console.warn('Variants failed to load:', variantsResult.reason?.message)
-    }
-
-    setLoading(false)
-  }, [])
-
-  useEffect(() => { loadAll() }, [loadAll])
+  // ── Handlers ────────────────────────────────────────────────
 
   const handleSubmit = async () => {
-    if (!form.name.trim())  { toast.error('Offer name is required'); return }
+    if (!form.name.trim())  { toast.error('Offer name is required');  return }
     if (!form.value)        { toast.error('Discount value is required'); return }
-    if (!form.startDate)    { toast.error('Start date is required'); return }
-    if (!form.endDate)      { toast.error('End date is required'); return }
+    if (!form.startDate)    { toast.error('Start date is required');  return }
+    if (!form.endDate)      { toast.error('End date is required');    return }
     if (new Date(form.startDate) >= new Date(form.endDate)) {
       toast.error('End date must be after start date'); return
     }
@@ -137,13 +144,13 @@ export default function OffersPage() {
     try {
       const res = await offerApi.create({
         ...form,
-        value: Number(form.value),
+        value:      Number(form.value),
         productId:  form.productId  || undefined,
         categoryId: form.categoryId || undefined,
         variantId:  form.variantId  || undefined,
       })
-      // ✅ FIX: Immediately add new offer to list (no refetch needed)
-      setOffers(prev => [res.data.offer || res.data, ...prev])
+      const newOffer = res?.data?.offer || res?.data
+      if (newOffer) prependToCache('offers', newOffer)
       toast.success('Offer created!')
       setShowForm(false)
       setForm(EMPTY_FORM)
@@ -154,41 +161,50 @@ export default function OffersPage() {
     }
   }
 
+  // BUG-2 FIX: optimistic update via updateInCache, not missing setOffers
   const handleToggle = async (id) => {
     setTogglingId(id)
-    // ✅ FIX: Optimistic update — UI changes instantly
-    setOffers(prev => prev.map(o => o.id === id ? { ...o, isActive: !o.isActive } : o))
+
+    // Optimistic update — flip isActive immediately
+    const current = offers.find(o => o.id === id)
+    if (current) {
+      updateInCache('offers', id, { ...current, isActive: !current.isActive })
+    }
+
     try {
       const res = await offerApi.toggle(id)
-      // Sync with server response
-      setOffers(prev => prev.map(o => o.id === id ? { ...o, ...res.data.offer } : o))
+      // Sync with server's authoritative response
+      if (res?.data?.offer) updateInCache('offers', id, res.data.offer)
     } catch (e) {
-      // ✅ FIX: Rollback optimistic update on failure
-      setOffers(prev => prev.map(o => o.id === id ? { ...o, isActive: !o.isActive } : o))
+      // BUG-3 FIX: rollback by re-fetching from server (was using stale closure)
+      refreshOffers()
       toast.error(e.response?.data?.message || 'Failed to update offer')
     } finally {
       setTogglingId(null)
     }
   }
 
+  // BUG-2 FIX: optimistic removal via removeFromCache, not missing setOffers
   const handleDelete = async (id, name) => {
     if (!window.confirm(`Delete offer "${name}"?`)) return
     setDeletingId(id)
-    // ✅ FIX: Optimistic removal
-    const removed = offers.find(o => o.id === id)
-    setOffers(prev => prev.filter(o => o.id !== id))
+
+    // Optimistic removal
+    removeFromCache('offers', id)
+
     try {
       await offerApi.delete(id)
       toast.success('Offer deleted')
     } catch (e) {
-      // Rollback
-      setOffers(prev => removed ? [...prev, removed] : prev)
+      // Rollback by re-fetching
+      refreshOffers()
       toast.error(e.response?.data?.message || 'Failed to delete offer')
     } finally {
       setDeletingId(null)
     }
   }
 
+  // ── Render ──────────────────────────────────────────────────
   return (
     <div className="space-y-5 animate-fade-in">
 
@@ -196,37 +212,47 @@ export default function OffersPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="page-title flex items-center gap-2">
-            Offers & Promotions
-            <button onClick={() => setShowHelp(!showHelp)}
-              className="text-outline hover:text-primary transition-colors p-1 rounded-lg cursor-pointer">
+            Offers &amp; Promotions
+            <button
+              onClick={() => setShowHelp(!showHelp)}
+              className="text-outline hover:text-primary transition-colors p-1 rounded-lg cursor-pointer"
+            >
               <span className="material-symbols-outlined text-base">help_outline</span>
             </button>
           </h1>
           <p className="page-subtitle">Manage discounts and promotional campaigns</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={loadAll} className="btn-ghost p-2 cursor-pointer" title="Refresh">
+          <button
+            onClick={loadAll}
+            className="btn-ghost p-2 cursor-pointer"
+            title="Refresh"
+          >
             <span className="material-symbols-outlined text-sm">refresh</span>
           </button>
-          <button onClick={() => { setShowForm(!showForm); setForm(EMPTY_FORM) }}
-            className="btn-primary cursor-pointer">
-            <span className="material-symbols-outlined text-sm">{showForm ? 'close' : 'add'}</span>
+          <button
+            onClick={() => { setShowForm(!showForm); setForm(EMPTY_FORM) }}
+            className="btn-primary cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-sm">
+              {showForm ? 'close' : 'add'}
+            </span>
             {showForm ? 'Cancel' : 'New Offer'}
           </button>
         </div>
       </div>
 
-      {/* Help */}
+      {/* Help panel */}
       {showHelp && (
         <div className="glass-card p-4 border-l-4 border-primary/50 animate-slide-up">
           <div className="flex items-start gap-3">
             <span className="material-symbols-outlined text-primary mt-0.5">info</span>
             <div className="text-xs text-on-surface-variant space-y-1">
-              <p><strong className="text-on-surface">Bill Level</strong> — discount on total bill (e.g. 10% off all purchases)</p>
+              <p><strong className="text-on-surface">Bill Level</strong> — discount on total bill</p>
               <p><strong className="text-on-surface">Product Level</strong> — discount on a specific product</p>
               <p><strong className="text-on-surface">Category Level</strong> — discount on entire category</p>
-              <p><strong className="text-on-surface">Variant Level</strong> — discount on specific size/color variant</p>
-              <p className="text-outline">Active offers are automatically applied during sales at checkout.</p>
+              <p><strong className="text-on-surface">Variant Level</strong> — discount on specific variant/SKU</p>
+              <p className="text-outline">Active offers are automatically applied at checkout.</p>
             </div>
           </div>
         </div>
@@ -244,72 +270,117 @@ export default function OffersPage() {
             {/* Name */}
             <div className="lg:col-span-2">
               <label className="label">Offer Name *</label>
-              <input className="input-field" placeholder="e.g. Eid Special 20% Off"
-                value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />
+              <input
+                className="input-field"
+                placeholder="e.g. Eid Special 20% Off"
+                value={form.name}
+                onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
+              />
             </div>
 
             {/* Type */}
             <div>
               <label className="label">Offer Type *</label>
-              <select className="select-field" value={form.type}
-                onChange={e => setForm(p => ({ ...p, type: e.target.value, productId:'', categoryId:'', variantId:'' }))}>
-                {OFFER_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              <select
+                className="select-field"
+                value={form.type}
+                onChange={e => setForm(p => ({
+                  ...p, type: e.target.value,
+                  productId: '', categoryId: '', variantId: '',
+                }))}
+              >
+                {OFFER_TYPES.map(t => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
               </select>
             </div>
 
-            {/* Discount type + value */}
+            {/* Discount type */}
             <div>
               <label className="label">Discount Type *</label>
-              <select className="select-field" value={form.discountType}
-                onChange={e => setForm(p => ({ ...p, discountType: e.target.value }))}>
-                {DISCOUNT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              <select
+                className="select-field"
+                value={form.discountType}
+                onChange={e => setForm(p => ({ ...p, discountType: e.target.value }))}
+              >
+                {DISCOUNT_TYPES.map(t => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
               </select>
             </div>
+
+            {/* Discount value */}
             <div>
               <label className="label">Discount Value *</label>
-              <input type="number" min={0} className="input-field"
+              <input
+                type="number"
+                min={0}
+                className="input-field"
                 placeholder={form.discountType === 'PERCENTAGE' ? '0–100' : '₹ amount'}
-                value={form.value} onChange={e => setForm(p => ({ ...p, value: e.target.value }))} />
+                value={form.value}
+                onChange={e => setForm(p => ({ ...p, value: e.target.value }))}
+              />
             </div>
 
             {/* Dates */}
             <div>
               <label className="label">Start Date *</label>
-              <input type="date" className="input-field"
-                value={form.startDate} onChange={e => setForm(p => ({ ...p, startDate: e.target.value }))} />
+              <input
+                type="date"
+                className="input-field"
+                value={form.startDate}
+                onChange={e => setForm(p => ({ ...p, startDate: e.target.value }))}
+              />
             </div>
             <div>
               <label className="label">End Date *</label>
-              <input type="date" className="input-field"
-                value={form.endDate} onChange={e => setForm(p => ({ ...p, endDate: e.target.value }))} />
+              <input
+                type="date"
+                className="input-field"
+                value={form.endDate}
+                onChange={e => setForm(p => ({ ...p, endDate: e.target.value }))}
+              />
             </div>
 
-            {/* Target selectors */}
+            {/* Conditional target selectors */}
             {form.type === 'PRODUCT_LEVEL' && (
               <div>
                 <label className="label">Target Product *</label>
-                <select className="select-field" value={form.productId}
-                  onChange={e => setForm(p => ({ ...p, productId: e.target.value }))}>
+                <select
+                  className="select-field"
+                  value={form.productId}
+                  onChange={e => setForm(p => ({ ...p, productId: e.target.value }))}
+                >
                   <option value="">Select product...</option>
-                  {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {products.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
                 </select>
               </div>
             )}
             {form.type === 'CATEGORY_LEVEL' && (
               <div>
                 <label className="label">Target Category *</label>
-                <select className="select-field" value={form.categoryId}
-                  onChange={e => setForm(p => ({ ...p, categoryId: e.target.value }))}>
+                <select
+                  className="select-field"
+                  value={form.categoryId}
+                  onChange={e => setForm(p => ({ ...p, categoryId: e.target.value }))}
+                >
                   <option value="">Select category...</option>
-                  {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {categories.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
                 </select>
               </div>
             )}
             {form.type === 'VARIANT_LEVEL' && (
               <div>
                 <label className="label">Target Variant *</label>
-                <select className="select-field" value={form.variantId}
-                  onChange={e => setForm(p => ({ ...p, variantId: e.target.value }))}>
+                <select
+                  className="select-field"
+                  value={form.variantId}
+                  onChange={e => setForm(p => ({ ...p, variantId: e.target.value }))}
+                >
                   <option value="">Select variant...</option>
                   {variants.map(v => (
                     <option key={v.id} value={v.id}>
@@ -323,26 +394,37 @@ export default function OffersPage() {
             {/* Description */}
             <div className="lg:col-span-3">
               <label className="label">Description</label>
-              <input className="input-field" placeholder="Short description (optional)"
+              <input
+                className="input-field"
+                placeholder="Short description (optional)"
                 value={form.description}
-                onChange={e => setForm(p => ({ ...p, description: e.target.value }))} />
+                onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
+              />
             </div>
           </div>
 
           <div className="flex gap-3 mt-5">
-            <button onClick={() => { setShowForm(false); setForm(EMPTY_FORM) }} className="btn-secondary cursor-pointer">
+            <button
+              onClick={() => { setShowForm(false); setForm(EMPTY_FORM) }}
+              className="btn-secondary cursor-pointer"
+            >
               Cancel
             </button>
-            <button onClick={handleSubmit} disabled={submitting} className="btn-primary cursor-pointer">
+            <button
+              onClick={handleSubmit}
+              disabled={submitting}
+              className="btn-primary cursor-pointer"
+            >
               {submitting
                 ? <div className="w-4 h-4 border-2 border-on-primary/30 border-t-on-primary rounded-full animate-spin" />
-                : <><span className="material-symbols-outlined text-sm">add</span>Create Offer</>}
+                : <><span className="material-symbols-outlined text-sm">add</span>Create Offer</>
+              }
             </button>
           </div>
         </div>
       )}
 
-      {/* ✅ FIX: Error state instead of blank page */}
+      {/* Error state */}
       {error && !loading && (
         <div className="glass-card p-8 text-center space-y-4 border border-error/20">
           <span className="material-symbols-outlined text-5xl text-error/30 block">error</span>
@@ -363,7 +445,9 @@ export default function OffersPage() {
           <div className="px-5 py-4 border-b border-outline-variant/10 flex items-center justify-between">
             <h3 className="font-bold text-on-surface text-sm">
               All Offers
-              {!loading && <span className="ml-2 text-outline font-normal">({offers.length})</span>}
+              {!loading && (
+                <span className="ml-2 text-outline font-normal">({offers.length})</span>
+              )}
             </h3>
             {loading && (
               <div className="w-4 h-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
@@ -380,14 +464,22 @@ export default function OffersPage() {
               </thead>
               <TableSkeleton />
             </table>
+
           ) : offers.length === 0 ? (
             <div className="p-12 text-center space-y-3">
-              <span className="material-symbols-outlined text-5xl text-outline/30 block">local_offer</span>
+              <span className="material-symbols-outlined text-5xl text-outline/30 block">
+                local_offer
+              </span>
               <p className="text-on-surface-variant text-sm">No offers yet</p>
-              <button onClick={() => setShowForm(true)} className="btn-primary cursor-pointer">
-                <span className="material-symbols-outlined text-sm">add</span> Create First Offer
+              <button
+                onClick={() => setShowForm(true)}
+                className="btn-primary cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-sm">add</span>
+                Create First Offer
               </button>
             </div>
+
           ) : (
             <table className="table">
               <thead>
@@ -399,15 +491,16 @@ export default function OffersPage() {
               <tbody>
                 {offers.map(o => {
                   const now        = new Date()
-                  // ✅ FIX: Safe date parsing
                   const endDate    = o.endDate   ? new Date(o.endDate)   : null
                   const startDate  = o.startDate ? new Date(o.startDate) : null
                   const isExpired  = endDate   && endDate   < now
                   const isUpcoming = startDate && startDate > now
+
                   const statusLabel = !o.isActive ? 'Inactive'
                     : isExpired  ? 'Expired'
                     : isUpcoming ? 'Upcoming'
                     : 'Active'
+
                   const statusStyle = !o.isActive || isExpired
                     ? 'bg-red-400/10 text-red-400 border-red-400/20'
                     : isUpcoming
@@ -418,7 +511,9 @@ export default function OffersPage() {
                     <tr key={o.id} className={deletingId === o.id ? 'opacity-50' : ''}>
                       <td>
                         <p className="text-on-surface text-xs font-semibold">{o.name}</p>
-                        {o.description && <p className="text-outline text-[10px] mt-0.5">{o.description}</p>}
+                        {o.description && (
+                          <p className="text-outline text-[10px] mt-0.5">{o.description}</p>
+                        )}
                       </td>
                       <td>
                         <span className="text-[11px] bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
@@ -440,7 +535,6 @@ export default function OffersPage() {
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
-                          {/* ✅ FIX: Per-row loading indicator during toggle */}
                           <button
                             onClick={() => handleToggle(o.id)}
                             disabled={togglingId === o.id}
@@ -451,7 +545,8 @@ export default function OffersPage() {
                               ? <div className="w-4 h-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
                               : <span className="material-symbols-outlined text-sm">
                                   {o.isActive ? 'toggle_on' : 'toggle_off'}
-                                </span>}
+                                </span>
+                            }
                           </button>
                           <button
                             onClick={() => handleDelete(o.id, o.name)}
@@ -460,7 +555,8 @@ export default function OffersPage() {
                           >
                             {deletingId === o.id
                               ? <div className="w-4 h-4 border-2 border-error/30 border-t-error rounded-full animate-spin" />
-                              : <span className="material-symbols-outlined text-sm">delete</span>}
+                              : <span className="material-symbols-outlined text-sm">delete</span>
+                            }
                           </button>
                         </div>
                       </td>
