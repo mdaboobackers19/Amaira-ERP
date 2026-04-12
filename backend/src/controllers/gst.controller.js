@@ -21,7 +21,12 @@ export const generateGSTReport = async (req, res) => {
     const y = year  ? parseInt(year)  : new Date().getFullYear();
 
     // ✅ Use shared GST engine — same calculation as sale/return
-    const ledger = await calcMonthlyGSTLedger(m, y);
+	const ledger = await Promise.race([
+	calcMonthlyGSTLedger(m, y),
+	new Promise((_, reject) =>
+		setTimeout(() => reject(new Error("GST calc timeout")), 10000)
+	)
+	]);
 
     // Transaction details for the UI table
     const startDate = new Date(y, m - 1, 1);
